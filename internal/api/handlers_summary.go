@@ -247,26 +247,9 @@ func (h *handler) handleCancelCourseTranscripts(w http.ResponseWriter, r *http.R
 }
 
 func (h *handler) handleCancelCourseBatch(w http.ResponseWriter, r *http.Request, kind summary.BatchKind) {
-	if h.summary == nil {
-		writeError(w, http.StatusServiceUnavailable, "summary service unavailable")
+	courseID, ok := h.ensureCourseBatchTarget(w, r)
+	if !ok {
 		return
-	}
-	courseID := normalizeID(chi.URLParam(r, "id"))
-	if courseID == "" {
-		writeError(w, http.StatusBadRequest, "course id is required")
-		return
-	}
-	if h.db != nil {
-		var exists int
-		err := h.db.QueryRowContext(r.Context(), `SELECT 1 FROM courses WHERE id = ?`, courseID).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "course not found")
-			return
-		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
 	}
 	var (
 		batch *summary.CourseBatchStatus
@@ -282,6 +265,57 @@ func (h *handler) handleCancelCourseBatch(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, batch)
+}
+
+func (h *handler) handleDismissCourseSummaries(w http.ResponseWriter, r *http.Request) {
+	h.handleDismissCourseBatch(w, r, summary.BatchKindSummarize)
+}
+
+func (h *handler) handleDismissCourseTranscripts(w http.ResponseWriter, r *http.Request) {
+	h.handleDismissCourseBatch(w, r, summary.BatchKindTranscribe)
+}
+
+func (h *handler) handleDismissCourseBatch(w http.ResponseWriter, r *http.Request, kind summary.BatchKind) {
+	courseID, ok := h.ensureCourseBatchTarget(w, r)
+	if !ok {
+		return
+	}
+	var err error
+	if kind == summary.BatchKindTranscribe {
+		err = h.summary.DismissCourseTranscribeBatch(courseID)
+	} else {
+		err = h.summary.DismissCourseSummaryBatch(courseID)
+	}
+	if err != nil {
+		writeSummaryError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *handler) ensureCourseBatchTarget(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if h.summary == nil {
+		writeError(w, http.StatusServiceUnavailable, "summary service unavailable")
+		return "", false
+	}
+	courseID := normalizeID(chi.URLParam(r, "id"))
+	if courseID == "" {
+		writeError(w, http.StatusBadRequest, "course id is required")
+		return "", false
+	}
+	if h.db != nil {
+		var exists int
+		err := h.db.QueryRowContext(r.Context(), `SELECT 1 FROM courses WHERE id = ?`, courseID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "course not found")
+			return "", false
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return "", false
+		}
+	}
+	return courseID, true
 }
 
 func writeErrorWithCode(w http.ResponseWriter, status int, code, msg string) {

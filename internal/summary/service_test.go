@@ -2841,3 +2841,239 @@ func TestDynamicASRSegmentSettingAppliesWithoutRestart(t *testing.T) {
 	}
 }
 
+func TestBatchSingleLessonCancelCountsAsSkippedNotFailed(t *testing.T) {
+	t.Run("transcribe batch", func(t *testing.T) {
+		conn, dataDir, catSvc, mediaSvc := openTestEnv(t)
+		setAppSettings(t, conn, map[string]string{
+			"ai_asr_base_url": "http://asr.local/v1",
+			"ai_asr_model":    "whisper-1",
+		})
+
+		courseID, lessonIDs, _ := seedTestCourse(t, conn, "单课取消转写不计失败", []lessonSeedOpts{
+			{RelPath: "l1.mp4", DurationMs: 300_000},
+			{RelPath: "l2.mp4", DurationMs: 300_000},
+		})
+		ext := &pathChunkExtractor{
+			dataDir: dataDir,
+			chunksByBase: map[string][]summary.AudioChunk{
+				"l1.mp4": {{OffsetSec: 0, DurationSec: 300}},
+				"l2.mp4": {{OffsetSec: 0, DurationSec: 300}},
+			},
+		}
+
+		l1Entered := make(chan struct{}, 1)
+		releaseL1 := make(chan struct{})
+		t.Cleanup(func() {
+			select {
+			case <-releaseL1:
+			default:
+				close(releaseL1)
+			}
+		})
+
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(req.Body)
+			if strings.Contains(string(raw), "audio:l1.mp4:0") {
+				select {
+				case l1Entered <- struct{}{}:
+				default:
+				}
+				select {
+				case <-releaseL1:
+				case <-req.Context().Done():
+					return nil, req.Context().Err()
+				}
+			}
+			return jsonResponse(http.StatusOK, map[string]any{
+				"language": "zh",
+				"segments": []map[string]any{{"start": 0.0, "end": 5.0, "text": "转写成功"}},
+			}), nil
+		})
+
+		svc, _ := newTestService(t, conn, dataDir, catSvc, mediaSvc, rt, func(o *summary.Options) {
+			o.AudioExtractor = ext
+		})
+
+		if _, err := svc.StartCourseTranscribeBatch(context.Background(), courseID, summary.CourseBatchOptions{Mode: "missing_only"}); err != nil {
+			t.Fatalf("StartCourseTranscribeBatch: %v", err)
+		}
+		<-l1Entered
+
+		if _, err := svc.CancelLessonTranscribe(lessonIDs[0]); err != nil {
+			t.Fatalf("CancelLessonTranscribe: %v", err)
+		}
+		svc.Wait()
+
+		st, err := svc.GetCourseSummaryStatus(context.Background(), courseID)
+		if err != nil {
+			t.Fatalf("GetCourseSummaryStatus: %v", err)
+		}
+		if st.TranscribeBatchJob == nil {
+			t.Fatalf("expected TranscribeBatchJob to exist")
+		}
+		if st.TranscribeBatchJob.Failed != 0 || len(st.TranscribeBatchJob.Errors) != 0 ||
+			st.TranscribeBatchJob.Skipped != 1 || st.TranscribeBatchJob.Completed != 1 {
+			t.Fatalf("single-lesson cancel should count as skipped, not failed; got %+v", st.TranscribeBatchJob)
+		}
+	})
+
+	t.Run("summary batch", func(t *testing.T) {
+		conn, dataDir, catSvc, mediaSvc := openTestEnv(t)
+		setAppSettings(t, conn, map[string]string{
+			"ai_base_url": "http://llm.local/v1",
+			"ai_model":    "gpt-4o-mini",
+		})
+
+		sub := "1\n00:00:00,000 --> 00:00:05,000\n课程内容\n"
+		courseID, lessonIDs, _ := seedTestCourse(t, conn, "单课取消总结不计失败", []lessonSeedOpts{
+			{RelPath: "s1.mp4", SubtitleRel: "s1.srt", SubtitleBody: sub},
+			{RelPath: "s2.mp4", SubtitleRel: "s2.srt", SubtitleBody: sub},
+		})
+
+		s1Entered := make(chan struct{}, 1)
+		releaseS1 := make(chan struct{})
+		t.Cleanup(func() {
+			select {
+			case <-releaseS1:
+			default:
+				close(releaseS1)
+			}
+		})
+
+		var mu sync.Mutex
+		calls := 0
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			calls++
+			callNo := calls
+			mu.Unlock()
+			if callNo == 1 {
+				select {
+				case s1Entered <- struct{}{}:
+				default:
+				}
+				select {
+				case <-releaseS1:
+				case <-req.Context().Done():
+					return nil, req.Context().Err()
+				}
+			}
+			payload := map[string]any{
+				"overview": "总结",
+				"outline":  []map[string]any{{"title": "大纲", "summary": "内容", "start_sec": 0}},
+				"timeline": []map[string]any{{"start_sec": 0, "end_sec": 5, "title": "节", "summary": "描述", "key_points": []string{"p"}}},
+			}
+			b, _ := json.Marshal(payload)
+			return jsonResponse(http.StatusOK, map[string]any{
+				"choices": []map[string]any{{"message": map[string]string{"role": "assistant", "content": string(b)}}},
+			}), nil
+		})
+
+		svc, _ := newTestService(t, conn, dataDir, catSvc, mediaSvc, rt, nil)
+		if _, err := svc.StartCourseSummaryBatch(context.Background(), courseID, summary.CourseBatchOptions{Mode: "missing_only"}); err != nil {
+			t.Fatalf("StartCourseSummaryBatch: %v", err)
+		}
+		<-s1Entered
+
+		if _, err := svc.CancelLessonSummary(lessonIDs[0]); err != nil {
+			t.Fatalf("CancelLessonSummary: %v", err)
+		}
+		svc.Wait()
+
+		st, err := svc.GetCourseSummaryStatus(context.Background(), courseID)
+		if err != nil {
+			t.Fatalf("GetCourseSummaryStatus: %v", err)
+		}
+		if st.SummaryBatchJob == nil {
+			t.Fatalf("expected SummaryBatchJob to exist")
+		}
+		if st.SummaryBatchJob.Failed != 0 || len(st.SummaryBatchJob.Errors) != 0 ||
+			st.SummaryBatchJob.Skipped != 1 || st.SummaryBatchJob.Completed != 1 {
+			t.Fatalf("single-lesson cancel should count as skipped, not failed; got %+v", st.SummaryBatchJob)
+		}
+	})
+}
+
+func TestDismissCourseBatchLifecycle(t *testing.T) {
+	conn, dataDir, catSvc, mediaSvc := openTestEnv(t)
+	setAppSettings(t, conn, map[string]string{
+		"ai_asr_base_url": "http://asr.local/v1",
+		"ai_asr_model":    "whisper-1",
+	})
+
+	courseID, _, _ := seedTestCourse(t, conn, "批量清除测试课程", []lessonSeedOpts{
+		{RelPath: "d1.mp4", DurationMs: 300_000},
+	})
+	ext := &pathChunkExtractor{
+		dataDir: dataDir,
+		chunksByBase: map[string][]summary.AudioChunk{
+			"d1.mp4": {{OffsetSec: 0, DurationSec: 300}},
+		},
+	}
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return jsonResponse(http.StatusInternalServerError, map[string]any{"error": "asr failed"}), nil
+	})
+
+	svc, _ := newTestService(t, conn, dataDir, catSvc, mediaSvc, rt, func(o *summary.Options) {
+		o.AudioExtractor = ext
+	})
+
+	if err := svc.DismissCourseSummaryBatch(""); !errors.Is(err, summary.ErrInvalidInput) {
+		t.Fatalf("DismissCourseSummaryBatch(\"\") = %v, want ErrInvalidInput", err)
+	}
+
+	if _, err := svc.StartCourseTranscribeBatch(context.Background(), courseID, summary.CourseBatchOptions{Mode: "missing_only"}); err != nil {
+		t.Fatalf("StartCourseTranscribeBatch: %v", err)
+	}
+	<-entered
+
+	// Dismiss while running must be rejected with ErrBatchAlreadyRunning.
+	if err := svc.DismissCourseTranscribeBatch(courseID); !errors.Is(err, summary.ErrBatchAlreadyRunning) {
+		t.Fatalf("DismissCourseTranscribeBatch while running = %v, want ErrBatchAlreadyRunning", err)
+	}
+	stRunning, err := svc.GetCourseSummaryStatus(context.Background(), courseID)
+	if err != nil || stRunning.TranscribeBatchJob == nil || !stRunning.TranscribeBatchJob.Running {
+		t.Fatalf("expected running batch preserved after rejected dismiss, got %+v err=%v", stRunning, err)
+	}
+
+	close(release)
+	svc.Wait()
+
+	stFailed, err := svc.GetCourseSummaryStatus(context.Background(), courseID)
+	if err != nil || stFailed.TranscribeBatchJob == nil || stFailed.TranscribeBatchJob.Failed != 1 || len(stFailed.TranscribeBatchJob.Errors) != 1 {
+		t.Fatalf("expected failed batch status before dismiss, got %+v err=%v", stFailed, err)
+	}
+
+	if err := svc.DismissCourseTranscribeBatch(courseID); err != nil {
+		t.Fatalf("DismissCourseTranscribeBatch after finish: %v", err)
+	}
+	stAfter, err := svc.GetCourseSummaryStatus(context.Background(), courseID)
+	if err != nil {
+		t.Fatalf("GetCourseSummaryStatus after dismiss: %v", err)
+	}
+	if stAfter.TranscribeBatchJob != nil {
+		t.Fatalf("expected TranscribeBatchJob == nil after dismiss, got %+v", stAfter.TranscribeBatchJob)
+	}
+
+	// Idempotent second dismiss.
+	if err := svc.DismissCourseTranscribeBatch(courseID); err != nil {
+		t.Fatalf("second DismissCourseTranscribeBatch = %v, want nil", err)
+	}
+}
+

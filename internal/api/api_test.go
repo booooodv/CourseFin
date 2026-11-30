@@ -2706,8 +2706,10 @@ func TestLessonSummaryAPIEndToEndAndErrorCodes(t *testing.T) {
 		{http.MethodGet, "/api/v1/courses/" + course.ID + "/summaries/status"},
 		{http.MethodPost, "/api/v1/courses/" + course.ID + "/summaries/generate"},
 		{http.MethodPost, "/api/v1/courses/" + course.ID + "/summaries/cancel"},
+		{http.MethodPost, "/api/v1/courses/" + course.ID + "/summaries/dismiss"},
 		{http.MethodPost, "/api/v1/courses/" + course.ID + "/transcripts/generate"},
 		{http.MethodPost, "/api/v1/courses/" + course.ID + "/transcripts/cancel"},
+		{http.MethodPost, "/api/v1/courses/" + course.ID + "/transcripts/dismiss"},
 	}
 	for _, ep := range unauthEndpoints {
 		rec, _ := env.doRecJSON(t, ep[0], ep[1], nil, "")
@@ -2727,8 +2729,10 @@ func TestLessonSummaryAPIEndToEndAndErrorCodes(t *testing.T) {
 		{http.MethodGet, "/api/v1/courses/nonexistent-course-id/summaries/status"},
 		{http.MethodPost, "/api/v1/courses/nonexistent-course-id/summaries/generate"},
 		{http.MethodPost, "/api/v1/courses/nonexistent-course-id/summaries/cancel"},
+		{http.MethodPost, "/api/v1/courses/nonexistent-course-id/summaries/dismiss"},
 		{http.MethodPost, "/api/v1/courses/nonexistent-course-id/transcripts/generate"},
 		{http.MethodPost, "/api/v1/courses/nonexistent-course-id/transcripts/cancel"},
+		{http.MethodPost, "/api/v1/courses/nonexistent-course-id/transcripts/dismiss"},
 	}
 	for _, ep := range notFoundEndpoints {
 		rec, raw := env.doRecJSON(t, ep[0], ep[1], nil, token)
@@ -3267,5 +3271,220 @@ func TestDecoupledTranscriptionAndChapterBatchAPIs(t *testing.T) {
 	}
 	if status.Counts.TotalLessons != 3 || status.Counts.TranscriptReady != 2 || status.Counts.SummarizedLessons != 1 {
 		t.Fatalf("unexpected final counts: %+v", status.Counts)
+	}
+}
+
+func TestCourseBatchDismissEndpoints(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		asrGateCh  chan struct{}
+		asrEntered chan struct{}
+		asrOnce    sync.Once
+		asrFail    bool
+	)
+
+	rt := apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/audio/transcriptions") {
+			mu.Lock()
+			ch := asrGateCh
+			entered := asrEntered
+			shouldFail := asrFail
+			mu.Unlock()
+			if ch != nil {
+				asrOnce.Do(func() {
+					if entered != nil {
+						close(entered)
+					}
+				})
+				select {
+				case <-ch:
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			}
+			if shouldFail {
+				return &http.Response{
+					StatusCode: http.StatusGatewayTimeout,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":"asr timeout"}`)),
+				}, nil
+			}
+			b, _ := json.Marshal(map[string]any{
+				"language": "zh",
+				"segments": []map[string]any{{"start": 0.0, "end": 5.0, "text": "转写结果"}},
+			})
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewReader(b)),
+			}, nil
+		}
+
+		payload := map[string]any{
+			"overview": "总结",
+			"outline":  []map[string]any{{"title": "大纲", "summary": "描述", "start_sec": 0}},
+			"timeline": []map[string]any{{"start_sec": 0, "end_sec": 5, "title": "节", "summary": "内容", "key_points": []string{"p"}}},
+		}
+		b, _ := json.Marshal(payload)
+		respBytes, _ := json.Marshal(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"role": "assistant", "content": string(b)}}},
+		})
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(bytes.NewReader(respBytes)),
+		}, nil
+	})
+
+	dataDir := t.TempDir()
+	mediaDir := t.TempDir()
+	conn, err := db.Open(dataDir)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	reg := storage.NewRegistry()
+	authSvc := auth.NewService(conn)
+	scanSvc := scanner.NewService(conn, dataDir, reg, &fakeProber{})
+	catSvc := catalog.NewService(conn, dataDir)
+	catSvc.SetRegistry(reg)
+	mediaSvc := media.NewService(conn, dataDir, reg, "")
+	t.Cleanup(func() { _ = mediaSvc.Close() })
+
+	lctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	aiClient := &http.Client{Transport: rt}
+	sumSvc := summary.NewService(summary.Options{
+		DB:             conn,
+		DataDir:        dataDir,
+		Catalog:        catSvc,
+		Media:          mediaSvc,
+		LifecycleCtx:   lctx,
+		HTTPClient:     aiClient,
+		AudioExtractor: &apiFakeAudioExtractor{dataDir: dataDir},
+	})
+	t.Cleanup(sumSvc.Wait)
+
+	env := &apiRecorderEnv{
+		db:       conn,
+		dataDir:  dataDir,
+		mediaDir: mediaDir,
+		registry: reg,
+		authSvc:  authSvc,
+		scanSvc:  scanSvc,
+		catSvc:   catSvc,
+		mediaSvc: mediaSvc,
+		handler: api.NewHandler(api.Deps{
+			DB:           conn,
+			DataDir:      dataDir,
+			BaseURLHint:  "http://localhost:8096",
+			Registry:     reg,
+			Auth:         authSvc,
+			Scanner:      scanSvc,
+			Catalog:      catSvc,
+			Media:        mediaSvc,
+			Summary:      sumSvc,
+			AIHTTPClient: aiClient,
+			LifecycleCtx: lctx,
+		}),
+	}
+	token := env.loginAdmin(t)
+
+	courseDir := filepath.Join(env.mediaDir, "DismissCourse")
+	writeDummyFile(t, filepath.Join(courseDir, "01.mp4"), []byte("v1"))
+	writeDummyFile(t, filepath.Join(courseDir, "02.mp4"), []byte("v2"))
+	writeDummyFile(t, filepath.Join(courseDir, "02.srt"), []byte("1\n00:00:00,000 --> 00:00:04,000\nSub\n"))
+
+	src, err := env.catSvc.CreateSource(context.Background(), "DismissDisk", "local", env.mediaDir)
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if _, err := env.scanSvc.ScanSource(context.Background(), src.ID); err != nil {
+		t.Fatalf("ScanSource: %v", err)
+	}
+	course, err := env.catSvc.CommitDirectoryImport(context.Background(), catalog.CommitImportInput{
+		SourceID:   src.ID,
+		DirRelPath: "DismissCourse",
+	})
+	if err != nil {
+		t.Fatalf("CommitDirectoryImport: %v", err)
+	}
+
+	rec, raw := env.doRecJSON(t, http.MethodPut, "/api/v1/settings", map[string]any{
+		"ai_base_url":     "https://llm.example/v1",
+		"ai_model":        "gpt-4o-mini",
+		"ai_asr_base_url": "http://asr.example/v1",
+		"ai_asr_model":    "whisper-1",
+	}, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /settings = %d: %s", rec.Code, raw)
+	}
+
+	// Idempotent dismiss when no batch exists yet -> 200 {"ok":true}
+	rec, raw = env.doRecJSON(t, http.MethodPost, "/api/v1/courses/"+course.ID+"/transcripts/dismiss", nil, token)
+	if rec.Code != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) {
+		t.Fatalf("idempotent transcripts/dismiss = %d: %s", rec.Code, raw)
+	}
+
+	// Start transcribe batch gated in flight -> dismiss must return 409 batch_already_running
+	mu.Lock()
+	asrGateCh = make(chan struct{})
+	asrEntered = make(chan struct{})
+	asrOnce = sync.Once{}
+	asrFail = true
+	mu.Unlock()
+
+	rec, raw = env.doRecJSON(t, http.MethodPost, "/api/v1/courses/"+course.ID+"/transcripts/generate", map[string]any{"mode": "missing_only"}, token)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST transcripts/generate = %d: %s", rec.Code, raw)
+	}
+	<-asrEntered
+
+	rec, raw = env.doRecJSON(t, http.MethodPost, "/api/v1/courses/"+course.ID+"/transcripts/dismiss", nil, token)
+	if rec.Code != http.StatusConflict || !strings.Contains(string(raw), "batch_already_running") {
+		t.Fatalf("running transcripts/dismiss = %d, want 409 batch_already_running: %s", rec.Code, raw)
+	}
+
+	// Release ASR failure and wait for batch completion
+	close(asrGateCh)
+	sumSvc.Wait()
+
+	rec, raw = env.doRecJSON(t, http.MethodPost, "/api/v1/courses/"+course.ID+"/transcripts/dismiss", nil, token)
+	if rec.Code != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) {
+		t.Fatalf("finished transcripts/dismiss = %d: %s", rec.Code, raw)
+	}
+
+	rec, raw = env.doRecJSON(t, http.MethodGet, "/api/v1/courses/"+course.ID+"/summaries/status", nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET summaries/status = %d: %s", rec.Code, raw)
+	}
+	var st summary.CourseSummariesStatus
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if st.TranscribeBatchJob != nil {
+		t.Fatalf("expected transcribe_batch_job == null after dismiss, got %+v", st.TranscribeBatchJob)
+	}
+
+	// Run summary batch and dismiss it too
+	rec, raw = env.doRecJSON(t, http.MethodPost, "/api/v1/courses/"+course.ID+"/summaries/generate", map[string]any{"mode": "missing_only"}, token)
+	if rec.Code != http.StatusAccepted && rec.Code != http.StatusOK {
+		t.Fatalf("POST summaries/generate = %d: %s", rec.Code, raw)
+	}
+	sumSvc.Wait()
+
+	rec, raw = env.doRecJSON(t, http.MethodPost, "/api/v1/courses/"+course.ID+"/summaries/dismiss", nil, token)
+	if rec.Code != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) {
+		t.Fatalf("POST summaries/dismiss = %d: %s", rec.Code, raw)
+	}
+	rec, raw = env.doRecJSON(t, http.MethodGet, "/api/v1/courses/"+course.ID+"/summaries/status", nil, token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET summaries/status = %d: %s", rec.Code, raw)
+	}
+	_ = json.Unmarshal(raw, &st)
+	if st.SummaryBatchJob != nil || st.BatchJob != nil {
+		t.Fatalf("expected summary_batch_job == null after dismiss, got %+v", st.SummaryBatchJob)
 	}
 }

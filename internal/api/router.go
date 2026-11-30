@@ -209,8 +209,10 @@ func NewHandler(deps Deps) http.Handler {
 			pr.Get("/courses/{id}/summaries/status", h.handleGetCourseSummariesStatus)
 			pr.Post("/courses/{id}/summaries/generate", h.handleGenerateCourseSummaries)
 			pr.Post("/courses/{id}/summaries/cancel", h.handleCancelCourseSummaries)
+			pr.Post("/courses/{id}/summaries/dismiss", h.handleDismissCourseSummaries)
 			pr.Post("/courses/{id}/transcripts/generate", h.handleGenerateCourseTranscripts)
 			pr.Post("/courses/{id}/transcripts/cancel", h.handleCancelCourseTranscripts)
+			pr.Post("/courses/{id}/transcripts/dismiss", h.handleDismissCourseTranscripts)
 
 			// System updates
 			pr.Get("/system/update", h.handleGetUpdateStatus)

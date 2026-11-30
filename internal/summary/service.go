@@ -1226,6 +1226,41 @@ func (s *Service) CancelCourseBatch(courseID string) (*CourseBatchStatus, error)
 	return s.CancelCourseSummaryBatch(courseID)
 }
 
+// DismissCourseTranscribeBatch clears the finished/cancelled transcription batch snapshot for courseID.
+func (s *Service) DismissCourseTranscribeBatch(courseID string) error {
+	return s.dismissCourseBatch(courseID, BatchKindTranscribe)
+}
+
+// DismissCourseSummaryBatch clears the finished/cancelled summary batch snapshot for courseID.
+func (s *Service) DismissCourseSummaryBatch(courseID string) error {
+	return s.dismissCourseBatch(courseID, BatchKindSummarize)
+}
+
+func (s *Service) dismissCourseBatch(courseID string, kind BatchKind) error {
+	courseID = normalizeOrRaw(courseID)
+	if courseID == "" {
+		return ErrInvalidInput
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	batches := s.courseSummaryBatches
+	if kind == BatchKindTranscribe {
+		batches = s.courseTranscribeBatches
+	}
+
+	batch, ok := batches[courseID]
+	if !ok {
+		return nil
+	}
+	if batch.status.Running {
+		return ErrBatchAlreadyRunning
+	}
+	delete(batches, courseID)
+	return nil
+}
+
 func (s *Service) cancelCourseBatch(courseID string, kind BatchKind) (*CourseBatchStatus, error) {
 	courseID = normalizeOrRaw(courseID)
 	if courseID == "" {
@@ -1769,6 +1804,7 @@ func (s *Service) executeTranscribeBatchItem(batch *batchEntry, item batchLesson
 	s.activeTranscribeLessonID = ""
 	s.activeTranscribeMediaID = ""
 
+	lessonCancelled := s.isLessonJobCancelledLocked(item.lessonID, jobCtx, err)
 	if e, exists := s.lessonJobs[item.lessonID]; exists {
 		e.cancel = nil
 		s.finalizeLessonJobLocked(e, sourceType, err)
@@ -1787,13 +1823,11 @@ func (s *Service) executeTranscribeBatchItem(batch *batchEntry, item batchLesson
 
 	if err == nil {
 		batch.status.Completed++
+	} else if lessonCancelled {
+		batch.status.Skipped++
 	} else {
 		batch.status.Failed++
 		errCode, errMsg := classifyJobError(err)
-		if errors.Is(err, context.Canceled) {
-			errCode = "cancelled"
-			errMsg = "任务已取消"
-		}
 		batch.status.Errors = append(batch.status.Errors, BatchLessonError{
 			LessonID:    item.lessonID,
 			LessonTitle: item.lessonTitle,
@@ -1911,6 +1945,7 @@ func (s *Service) executeSummaryBatchItem(batch *batchEntry, item batchLessonIte
 	s.activeSummaryLessonID = ""
 	s.activeSummaryMediaID = ""
 
+	lessonCancelled := s.isLessonJobCancelledLocked(item.lessonID, jobCtx, err)
 	if e, exists := s.lessonJobs[item.lessonID]; exists {
 		e.cancel = nil
 		if errors.Is(err, errNoTranscriptReady) {
@@ -1941,13 +1976,11 @@ func (s *Service) executeSummaryBatchItem(batch *batchEntry, item batchLessonIte
 	} else if errors.Is(err, errNoTranscriptReady) {
 		batch.status.Skipped++
 		batch.status.SkippedNoTranscript++
+	} else if lessonCancelled {
+		batch.status.Skipped++
 	} else {
 		batch.status.Failed++
 		errCode, errMsg := classifyJobError(err)
-		if errors.Is(err, context.Canceled) {
-			errCode = "cancelled"
-			errMsg = "任务已取消"
-		}
 		batch.status.Errors = append(batch.status.Errors, BatchLessonError{
 			LessonID:    item.lessonID,
 			LessonTitle: item.lessonTitle,
@@ -1961,6 +1994,16 @@ func (s *Service) executeSummaryBatchItem(batch *batchEntry, item batchLessonIte
 	} else {
 		clearBatchActiveFieldsLocked(batch, StageQueued)
 	}
+}
+
+func (s *Service) isLessonJobCancelledLocked(lessonID string, jobCtx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) || (jobCtx != nil && jobCtx.Err() != nil) {
+		return true
+	}
+	if e, exists := s.lessonJobs[lessonID]; exists && e.cancelRequested {
+		return true
+	}
+	return false
 }
 
 func (s *Service) finalizeLessonJobLocked(entry *lessonJobEntry, sourceType string, err error) {
