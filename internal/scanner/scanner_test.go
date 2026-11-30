@@ -666,3 +666,87 @@ func findBinary(name string) string {
 	}
 	return ""
 }
+
+type perFileStreamsProber struct {
+	probeCalls atomic.Int32
+	streamsBy  map[string]string
+}
+
+func (p *perFileStreamsProber) Probe(ctx context.Context, absPath string) (*scanner.ProbeResult, error) {
+	p.probeCalls.Add(1)
+	streams := p.streamsBy[filepath.Base(absPath)]
+	if streams == "" {
+		streams = `[{"index":0,"codec_type":"video","codec_name":"h264"}]`
+	}
+	return &scanner.ProbeResult{
+		DurationMs:  90000,
+		Container:   "mkv",
+		VideoCodec:  "h264",
+		AudioCodec:  "aac",
+		Width:       1920,
+		Height:      1080,
+		Bitrate:     1200000,
+		StreamsJSON: streams,
+	}, nil
+}
+
+func (p *perFileStreamsProber) ExtractThumbnail(ctx context.Context, absPath string, seekSec float64, outPath string) error {
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(outPath, []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}, 0o644)
+}
+
+func TestScanReportCountsEmbeddedSubtitlesOnInitialAndIncrementalScans(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	mediaRoot := t.TempDir()
+
+	conn, err := db.Open(dataDir)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer conn.Close()
+
+	sourceID := id.New()
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := conn.Exec(
+		`INSERT INTO storage_sources (id, name, driver, root_path, config_json, enabled, created_at, updated_at)
+		 VALUES (?, 'EmbeddedSource', 'local', ?, '{}', 1, ?, ?)`,
+		sourceID, mediaRoot, now, now,
+	); err != nil {
+		t.Fatalf("insert storage_sources: %v", err)
+	}
+
+	for _, name := range []string{"v1.mkv", "v2.mkv", "v3.mp4"} {
+		if err := os.WriteFile(filepath.Join(mediaRoot, name), []byte("payload-"+name), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	prober := &perFileStreamsProber{
+		streamsBy: map[string]string{
+			"v1.mkv": `[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"subrip"},{"index":2,"codec_type":"subtitle","codec_name":"ass"}]`,
+			"v2.mkv": `[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle"}]`,
+			"v3.mp4": `[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"audio","codec_name":"aac"}]`,
+		},
+	}
+
+	svc := scanner.NewService(conn, dataDir, storage.NewRegistry(), prober)
+	rep1, err := svc.ScanSource(ctx, sourceID)
+	if err != nil {
+		t.Fatalf("initial ScanSource: %v", err)
+	}
+	if rep1.TotalSubtitles != 0 || rep1.EmbeddedSubtitles != 2 || rep1.EmbeddedSubtitleVideos != 1 {
+		t.Fatalf("initial scan report = %+v, want TotalSubtitles=0 EmbeddedSubtitles=2 EmbeddedSubtitleVideos=1", rep1)
+	}
+
+	// Second incremental scan skips probing unchanged files but still reports embedded subtitle counts.
+	rep2, err := svc.ScanSource(ctx, sourceID)
+	if err != nil {
+		t.Fatalf("incremental ScanSource: %v", err)
+	}
+	if rep2.SkippedVideos != 3 || rep2.EmbeddedSubtitles != 2 || rep2.EmbeddedSubtitleVideos != 1 {
+		t.Fatalf("incremental scan report = %+v, want SkippedVideos=3 EmbeddedSubtitles=2 EmbeddedSubtitleVideos=1", rep2)
+	}
+}

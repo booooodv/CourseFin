@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"coursefin/internal/id"
+	"coursefin/internal/media"
 	"coursefin/internal/storage"
 
 	"golang.org/x/text/unicode/norm"
@@ -37,9 +38,11 @@ type ScanReport struct {
 	MissingVideos  int       `json:"missing_videos"`
 	RestoredVideos int       `json:"restored_videos"`
 	ProbedVideos     int       `json:"probed_videos"`
-	TotalSubtitles   int       `json:"total_subtitles"`
-	MatchedSubtitles int       `json:"matched_subtitles"`
-	Errors           []string  `json:"errors,omitempty"`
+	TotalSubtitles         int       `json:"total_subtitles"`
+	MatchedSubtitles       int       `json:"matched_subtitles"`
+	EmbeddedSubtitles      int       `json:"embedded_subtitles"`
+	EmbeddedSubtitleVideos int       `json:"embedded_subtitle_videos"`
+	Errors                 []string  `json:"errors,omitempty"`
 }
 
 // ScanState captures the live and most recent scan status for a storage source.
@@ -401,9 +404,37 @@ func (s *Service) runScanLocked(ctx context.Context, sourceID string, preloadedS
 	}
 	rep.MatchedSubtitles = matchedSubs
 
+	embSubtitles, embVideos, err := s.countEmbeddedSubtitles(ctx, sourceID)
+	if err != nil {
+		scanErr = err
+		return nil, err
+	}
+	rep.EmbeddedSubtitles = embSubtitles
+	rep.EmbeddedSubtitleVideos = embVideos
+
 	rep.FinishedAt = time.Now().UTC()
 	report = rep
 	return rep, nil
+}
+
+func (s *Service) countEmbeddedSubtitles(ctx context.Context, sourceID string) (subtitles int, videos int, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(streams_json, '[]') FROM media_files WHERE source_id = ? AND status = 'active'`, sourceID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("query embedded streams for %s: %w", sourceID, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var streamsJSON string
+		if err := rows.Scan(&streamsJSON); err != nil {
+			return 0, 0, err
+		}
+		if cnt := media.CountEmbeddedTextSubtitles(streamsJSON); cnt > 0 {
+			subtitles += cnt
+			videos++
+		}
+	}
+	return subtitles, videos, rows.Err()
 }
 
 func (s *Service) runProbeWorkers(ctx context.Context, src *sourceRecord, provider storage.StorageProvider, jobs []probeJob) []probeJobResult {

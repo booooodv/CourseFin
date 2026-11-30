@@ -1152,3 +1152,78 @@ func TestMultiCourseCoversLifecycleAndCleanup(t *testing.T) {
 		t.Fatalf("expected imported cover dimensions 32x20, got %dx%d", imported.Covers[0].Width, imported.Covers[0].Height)
 	}
 }
+
+func TestPreviewDirectoryImportDetectsExternalEmbeddedAndDualSubtitles(t *testing.T) {
+	ctx := context.Background()
+	svc, conn, _ := setupTestCatalog(t)
+
+	mediaRoot := t.TempDir()
+	courseDir := filepath.Join(mediaRoot, "EmbCourse")
+	if err := os.MkdirAll(courseDir, 0o755); err != nil {
+		t.Fatalf("mkdir EmbCourse: %v", err)
+	}
+	src, err := svc.CreateSource(ctx, "EmbSrc", "local", mediaRoot)
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+
+	mfEmb := seedMediaFile(t, conn, src.ID, "EmbCourse/01_emb.mkv", 60000)
+	mfExt := seedMediaFile(t, conn, src.ID, "EmbCourse/02_ext.mp4", 60000)
+	mfBoth := seedMediaFile(t, conn, src.ID, "EmbCourse/03_both.mkv", 60000)
+	mfBitmap := seedMediaFile(t, conn, src.ID, "EmbCourse/04_bitmap.mkv", 60000)
+
+	updateStreams := func(mfID, streams string) {
+		if _, err := conn.Exec(`UPDATE media_files SET streams_json = ? WHERE id = ?`, streams, mfID); err != nil {
+			t.Fatalf("update streams_json %s: %v", mfID, err)
+		}
+	}
+	updateStreams(mfEmb, `[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"subrip"},{"index":2,"codec_type":"subtitle","codec_name":"ass"}]`)
+	updateStreams(mfBoth, `[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"webvtt"}]`)
+	updateStreams(mfBitmap, `[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle"}]`)
+
+	for _, pair := range [][2]string{
+		{mfExt, "EmbCourse/02_ext.zh.srt"},
+		{mfBoth, "EmbCourse/03_both.zh.srt"},
+	} {
+		if _, err := conn.Exec(
+			`INSERT INTO subtitle_files (id, source_id, media_file_id, relative_path, language, title, format, is_default, status)
+			 VALUES (?, ?, ?, ?, 'zh', '中文', 'srt', 1, 'active')`,
+			id.New(), src.ID, pair[0], pair[1],
+		); err != nil {
+			t.Fatalf("insert subtitle_file: %v", err)
+		}
+	}
+
+	preview, err := svc.PreviewDirectoryImport(ctx, src.ID, "EmbCourse")
+	if err != nil {
+		t.Fatalf("PreviewDirectoryImport: %v", err)
+	}
+	if preview.SubtitleLessons != 3 || preview.ExternalSubtitleLessons != 2 || preview.EmbeddedSubtitleLessons != 2 {
+		t.Fatalf("unexpected preview subtitle counts: %+v", preview)
+	}
+	if len(preview.Chapters) != 1 || len(preview.Chapters[0].Lessons) != 4 {
+		t.Fatalf("unexpected chapters: %+v", preview.Chapters)
+	}
+
+	byID := make(map[string]catalog.PreviewLesson)
+	for _, l := range preview.Chapters[0].Lessons {
+		byID[l.MediaFileID] = l
+	}
+
+	lEmb := byID[mfEmb]
+	if !lEmb.HasEmbeddedSubtitle || lEmb.HasExternalSubtitle || lEmb.EmbeddedSubtitleCount != 2 || lEmb.SubtitleSource != "embedded_subtitle" {
+		t.Fatalf("mfEmb preview = %+v", lEmb)
+	}
+	lExt := byID[mfExt]
+	if !lExt.HasExternalSubtitle || lExt.HasEmbeddedSubtitle || lExt.EmbeddedSubtitleCount != 0 || lExt.SubtitleSource != "external_subtitle" {
+		t.Fatalf("mfExt preview = %+v", lExt)
+	}
+	lBoth := byID[mfBoth]
+	if !lBoth.HasExternalSubtitle || !lBoth.HasEmbeddedSubtitle || lBoth.EmbeddedSubtitleCount != 1 || lBoth.SubtitleSource != "external_subtitle" {
+		t.Fatalf("mfBoth preview = %+v", lBoth)
+	}
+	lBmp := byID[mfBitmap]
+	if lBmp.HasExternalSubtitle || lBmp.HasEmbeddedSubtitle || lBmp.EmbeddedSubtitleCount != 0 || lBmp.SubtitleSource != "" {
+		t.Fatalf("mfBitmap preview = %+v", lBmp)
+	}
+}

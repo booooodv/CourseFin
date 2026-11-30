@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"coursefin/internal/ai"
+	"coursefin/internal/media"
 )
 
 const checkpointWriteTimeout = 5 * time.Second
@@ -27,11 +28,6 @@ type chunkCheckpoint struct {
 	model            string
 	cues             []ai.TranscriptCue
 	updatedAt        string
-}
-
-type embeddedStreamEntry struct {
-	CodecType string `json:"codec_type"`
-	CodecName string `json:"codec_name"`
 }
 
 func formatMediaFingerprint(fileSize int64, modTime string) string {
@@ -281,23 +277,7 @@ func (s *Service) loadPartialCheckpointProgress(ctx context.Context, mediaFileID
 }
 
 func hasEmbeddedTextSubtitleJSON(streamsJSON string) bool {
-	trimmed := strings.TrimSpace(streamsJSON)
-	if trimmed == "" || trimmed == "[]" {
-		return false
-	}
-	var streams []embeddedStreamEntry
-	if err := json.Unmarshal([]byte(trimmed), &streams); err != nil {
-		return false
-	}
-	for _, st := range streams {
-		if !strings.EqualFold(strings.TrimSpace(st.CodecType), "subtitle") {
-			continue
-		}
-		if !isBitmapCodec(st.CodecName) {
-			return true
-		}
-	}
-	return false
+	return media.HasEmbeddedTextSubtitle(streamsJSON)
 }
 
 type courseLessonRow struct {

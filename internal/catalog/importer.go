@@ -14,15 +14,20 @@ import (
 	"time"
 
 	"coursefin/internal/id"
+	"coursefin/internal/media"
 )
 
 type PreviewLesson struct {
-	MediaFileID  string `json:"media_file_id"`
-	RelativePath string `json:"relative_path"`
-	FileName     string `json:"file_name"`
-	Title        string `json:"title"`
-	DurationMs   int64  `json:"duration_ms"`
-	SortOrder    int    `json:"sort_order"`
+	MediaFileID           string `json:"media_file_id"`
+	RelativePath          string `json:"relative_path"`
+	FileName              string `json:"file_name"`
+	Title                 string `json:"title"`
+	DurationMs            int64  `json:"duration_ms"`
+	SortOrder             int    `json:"sort_order"`
+	HasExternalSubtitle   bool   `json:"has_external_subtitle"`
+	HasEmbeddedSubtitle   bool   `json:"has_embedded_subtitle"`
+	EmbeddedSubtitleCount int    `json:"embedded_subtitle_count,omitempty"`
+	SubtitleSource        string `json:"subtitle_source,omitempty"`
 }
 
 type PreviewChapter struct {
@@ -32,12 +37,15 @@ type PreviewChapter struct {
 }
 
 type ImportPreview struct {
-	SourceID     string           `json:"source_id"`
-	DirRelPath   string           `json:"dir_rel_path"`
-	CourseTitle  string           `json:"course_title"`
-	CoverRelPath string           `json:"cover_rel_path,omitempty"`
-	Chapters     []PreviewChapter `json:"chapters"`
-	TotalFiles   int              `json:"total_files"`
+	SourceID                string           `json:"source_id"`
+	DirRelPath              string           `json:"dir_rel_path"`
+	CourseTitle             string           `json:"course_title"`
+	CoverRelPath            string           `json:"cover_rel_path,omitempty"`
+	Chapters                []PreviewChapter `json:"chapters"`
+	TotalFiles              int              `json:"total_files"`
+	SubtitleLessons         int              `json:"subtitle_lessons"`
+	ExternalSubtitleLessons int              `json:"external_subtitle_lessons"`
+	EmbeddedSubtitleLessons int              `json:"embedded_subtitle_lessons"`
 }
 
 type CommitImportLesson struct {
@@ -173,12 +181,14 @@ func (s *Service) PreviewDirectoryImport(ctx context.Context, sourceID, dirRelPa
 
 	var rootItems []groupedItem
 	subMap := make(map[string][]groupedItem)
+	var matchedMFIDs []string
 
 	for _, mf := range files {
 		rel, ok := relWithinRoot(cleanDir, mf.RelativePath)
 		if !ok {
 			continue
 		}
+		matchedMFIDs = append(matchedMFIDs, mf.ID)
 		chTitle, lTitle := mapFileToChapterAndTitle(cleanDir, mf.RelativePath, mf.FileName)
 		slashIdx := strings.IndexByte(rel, '/')
 		if slashIdx < 0 {
@@ -199,8 +209,48 @@ func (s *Service) PreviewDirectoryImport(ctx context.Context, sourceID, dirRelPa
 		}
 	}
 
-	var chapters []PreviewChapter
-	chapterOrder := 1
+	extSubByMF, embCountByMF, err := s.loadPreviewSubtitlesByMediaIDs(ctx, matchedMFIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		chapters        []PreviewChapter
+		chapterOrder    = 1
+		subLessons      int
+		extLessons      int
+		embLessons      int
+		buildLessonItem = func(item groupedItem, sortOrder int) PreviewLesson {
+			hasExt := extSubByMF[item.mf.ID]
+			embCount := embCountByMF[item.mf.ID]
+			hasEmb := embCount > 0
+			subSource := ""
+			if hasExt {
+				subSource = "external_subtitle"
+				extLessons++
+			} else if hasEmb {
+				subSource = "embedded_subtitle"
+			}
+			if hasEmb {
+				embLessons++
+			}
+			if hasExt || hasEmb {
+				subLessons++
+			}
+			return PreviewLesson{
+				MediaFileID:           item.mf.ID,
+				RelativePath:          item.mf.RelativePath,
+				FileName:              item.mf.FileName,
+				Title:                 item.lessonTitle,
+				DurationMs:            item.mf.DurationMs,
+				SortOrder:             sortOrder,
+				HasExternalSubtitle:   hasExt,
+				HasEmbeddedSubtitle:   hasEmb,
+				EmbeddedSubtitleCount: embCount,
+				SubtitleSource:        subSource,
+			}
+		}
+	)
 
 	if len(rootItems) > 0 {
 		sort.Slice(rootItems, func(i, j int) bool {
@@ -208,14 +258,7 @@ func (s *Service) PreviewDirectoryImport(ctx context.Context, sourceID, dirRelPa
 		})
 		lessons := make([]PreviewLesson, 0, len(rootItems))
 		for i, item := range rootItems {
-			lessons = append(lessons, PreviewLesson{
-				MediaFileID:  item.mf.ID,
-				RelativePath: item.mf.RelativePath,
-				FileName:     item.mf.FileName,
-				Title:        item.lessonTitle,
-				DurationMs:   item.mf.DurationMs,
-				SortOrder:    i + 1,
-			})
+			lessons = append(lessons, buildLessonItem(item, i+1))
 		}
 		chapters = append(chapters, PreviewChapter{
 			Title:     defaultChapterTitle,
@@ -240,14 +283,7 @@ func (s *Service) PreviewDirectoryImport(ctx context.Context, sourceID, dirRelPa
 		})
 		lessons := make([]PreviewLesson, 0, len(items))
 		for i, item := range items {
-			lessons = append(lessons, PreviewLesson{
-				MediaFileID:  item.mf.ID,
-				RelativePath: item.mf.RelativePath,
-				FileName:     item.mf.FileName,
-				Title:        item.lessonTitle,
-				DurationMs:   item.mf.DurationMs,
-				SortOrder:    i + 1,
-			})
+			lessons = append(lessons, buildLessonItem(item, i+1))
 		}
 		chapters = append(chapters, PreviewChapter{
 			Title:     chName,
@@ -258,13 +294,86 @@ func (s *Service) PreviewDirectoryImport(ctx context.Context, sourceID, dirRelPa
 	}
 
 	return &ImportPreview{
-		SourceID:     src.ID,
-		DirRelPath:   cleanDir,
-		CourseTitle:  courseTitle,
-		CoverRelPath: s.detectCoverImage(ctx, src, cleanDir),
-		Chapters:     chapters,
-		TotalFiles:   len(files),
+		SourceID:                src.ID,
+		DirRelPath:              cleanDir,
+		CourseTitle:             courseTitle,
+		CoverRelPath:            s.detectCoverImage(ctx, src, cleanDir),
+		Chapters:                chapters,
+		TotalFiles:              len(files),
+		SubtitleLessons:         subLessons,
+		ExternalSubtitleLessons: extLessons,
+		EmbeddedSubtitleLessons: embLessons,
 	}, nil
+}
+
+func (s *Service) loadPreviewSubtitlesByMediaIDs(ctx context.Context, mfIDs []string) (map[string]bool, map[string]int, error) {
+	extSubByMF := make(map[string]bool)
+	embCountByMF := make(map[string]int)
+	if len(mfIDs) == 0 {
+		return extSubByMF, embCountByMF, nil
+	}
+
+	const chunkSize = 500
+	for start := 0; start < len(mfIDs); start += chunkSize {
+		end := start + chunkSize
+		if end > len(mfIDs) {
+			end = len(mfIDs)
+		}
+		batch := mfIDs[start:end]
+		placeholders := make([]string, len(batch))
+		args := make([]any, len(batch))
+		for i, mid := range batch {
+			placeholders[i] = "?"
+			args[i] = mid
+		}
+		inClause := strings.Join(placeholders, ",")
+
+		mRows, err := s.db.QueryContext(ctx, `
+			SELECT id, COALESCE(streams_json, '[]')
+			FROM media_files
+			WHERE id IN (`+inClause+`)`, args...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("query media streams for import preview: %w", err)
+		}
+		for mRows.Next() {
+			var mid, streamsJSON string
+			if err := mRows.Scan(&mid, &streamsJSON); err != nil {
+				mRows.Close()
+				return nil, nil, err
+			}
+			if cnt := media.CountEmbeddedTextSubtitles(streamsJSON); cnt > 0 {
+				embCountByMF[mid] = cnt
+			}
+		}
+		if err := mRows.Err(); err != nil {
+			mRows.Close()
+			return nil, nil, err
+		}
+		mRows.Close()
+
+		sRows, err := s.db.QueryContext(ctx, `
+			SELECT DISTINCT media_file_id
+			FROM subtitle_files
+			WHERE media_file_id IN (`+inClause+`) AND status = 'active'`, args...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("query external subtitles for import preview: %w", err)
+		}
+		for sRows.Next() {
+			var mid string
+			if err := sRows.Scan(&mid); err != nil {
+				sRows.Close()
+				return nil, nil, err
+			}
+			extSubByMF[mid] = true
+		}
+		if err := sRows.Err(); err != nil {
+			sRows.Close()
+			return nil, nil, err
+		}
+		sRows.Close()
+	}
+
+	return extSubByMF, embCountByMF, nil
 }
 
 func (s *Service) CommitDirectoryImport(ctx context.Context, input CommitImportInput) (*CourseDetail, error) {

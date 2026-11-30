@@ -779,6 +779,31 @@ func isBitmapSubtitleCodec(codec string) bool {
 	}
 }
 
+// CountEmbeddedTextSubtitles counts non-bitmap embedded subtitle streams in streamsJSON.
+// Malformed or empty JSON safely yields 0.
+func CountEmbeddedTextSubtitles(streamsJSON string) int {
+	embedded, err := parseEmbeddedStreams("", streamsJSON)
+	if err != nil || len(embedded) == 0 {
+		return 0
+	}
+	count := 0
+	for _, st := range embedded {
+		if !strings.EqualFold(strings.TrimSpace(st.CodecType), "subtitle") {
+			continue
+		}
+		if !isBitmapSubtitleCodec(st.CodecName) {
+			count++
+		}
+	}
+	return count
+}
+
+// HasEmbeddedTextSubtitle reports whether streamsJSON contains at least one
+// non-bitmap embedded subtitle track.
+func HasEmbeddedTextSubtitle(streamsJSON string) bool {
+	return CountEmbeddedTextSubtitles(streamsJSON) > 0
+}
+
 func tagCI(tags map[string]string, key string) string {
 	if len(tags) == 0 {
 		return ""

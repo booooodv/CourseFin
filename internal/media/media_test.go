@@ -1643,3 +1643,59 @@ func TestServeCoverFileResizesCachesETagAndRejectsTraversal(t *testing.T) {
 		t.Fatalf("expected 404 on traversal path, got %d", recTrav.Code)
 	}
 }
+
+func TestCountAndHasEmbeddedTextSubtitles(t *testing.T) {
+	cases := []struct {
+		name      string
+		streams   string
+		wantCount int
+		wantHas   bool
+	}{
+		{name: "empty", streams: "", wantCount: 0, wantHas: false},
+		{name: "empty_array", streams: "[]", wantCount: 0, wantHas: false},
+		{name: "malformed_json", streams: "{broken", wantCount: 0, wantHas: false},
+		{
+			name:      "video_and_audio_only",
+			streams:   `[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"audio","codec_name":"aac"}]`,
+			wantCount: 0,
+			wantHas:   false,
+		},
+		{
+			name: "bitmap_only",
+			streams: `[
+				{"index":0,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle"},
+				{"index":1,"codec_type":"subtitle","codec_name":"dvd_subtitle"},
+				{"index":2,"codec_type":"subtitle","codec_name":"dvb_subtitle"},
+				{"index":3,"codec_type":"subtitle","codec_name":"pgssub"},
+				{"index":4,"codec_type":"subtitle","codec_name":"dvdsub"},
+				{"index":5,"codec_type":"subtitle","codec_name":"xsub"}
+			]`,
+			wantCount: 0,
+			wantHas:   false,
+		},
+		{
+			name: "mixed_text_and_bitmap",
+			streams: `[
+				{"index":0,"codec_type":"video","codec_name":"h264"},
+				{"index":1,"codec_type":"subtitle","codec_name":"subrip"},
+				{"index":2,"codec_type":"Subtitle","codec_name":"ASS"},
+				{"index":3,"codec_type":"subtitle","codec_name":"webvtt"},
+				{"index":4,"codec_type":"subtitle","codec_name":"mov_text"},
+				{"index":5,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle"}
+			]`,
+			wantCount: 4,
+			wantHas:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := media.CountEmbeddedTextSubtitles(tc.streams); got != tc.wantCount {
+				t.Fatalf("CountEmbeddedTextSubtitles = %d, want %d", got, tc.wantCount)
+			}
+			if got := media.HasEmbeddedTextSubtitle(tc.streams); got != tc.wantHas {
+				t.Fatalf("HasEmbeddedTextSubtitle = %v, want %v", got, tc.wantHas)
+			}
+		})
+	}
+}
