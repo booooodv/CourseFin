@@ -461,7 +461,6 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
           position: 'right',
           index: 15,
           html: controlLabel,
-          tooltip: '切换字幕',
           selector: buildSubtitleSelectors(currentSubtitles, nextIdx),
           onSelect(item) {
             return applySubtitleSelection(this, item.value, 'control');
@@ -484,7 +483,6 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
         position: 'right',
         index: 15,
         html: escapedLabel ?? '字幕',
-        tooltip: '切换字幕',
         selector: buildSubtitleSelectors(subtitles, activeIdx),
         onSelect(item) {
           return applySubtitleSelection(this, item.value, 'control');

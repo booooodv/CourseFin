@@ -10,6 +10,7 @@ import VideoPlayer, {
 } from '../components/VideoPlayer';
 import LessonProgressIcon from '../components/LessonProgressIcon';
 import CourseDetailPage from '../pages/CourseDetailPage';
+import indexCssRaw from '../index.css?raw';
 import type { CourseDetail, LessonPlaybackInfo, PlaybackSubtitleItem } from '../types/coursefin';
 
 interface MockArtInstance {
@@ -989,6 +990,41 @@ describe('VideoPlayer', () => {
       'AI 转写字幕',
       'English',
     ]);
+  });
+
+  it('omits conflicting hover tooltip on coursefin-subtitle selector control and hides selector hint pseudo-elements in CSS', () => {
+    render(<VideoPlayer playback={makePlayback()} />);
+    expect(artMockInstances).toHaveLength(1);
+    const art = artMockInstances[0];
+
+    const subtitleControl = (art.option.controls as Array<Record<string, any>>).find(
+      (c) => c.name === 'coursefin-subtitle',
+    );
+    const subtitleSetting = (art.option.settings as Array<Record<string, any>>).find(
+      (s) => s.name === 'coursefin-subtitle-setting',
+    );
+
+    expect(subtitleControl).toBeTruthy();
+    expect(subtitleControl!.tooltip).toBeUndefined();
+    expect(subtitleSetting).toBeTruthy();
+    expect(subtitleSetting!.tooltip).toBe('中文');
+
+    // Reverse Settings-to-Control sync must also keep tooltip omitted on coursefin-subtitle
+    const offItem = subtitleSetting!.selector[0];
+    act(() => {
+      subtitleSetting!.onSelect.call(art, offItem);
+    });
+    const updatedControl = (art.controls.update.mock.calls as Array<[Record<string, any>]>)
+      .map((call) => call[0])
+      .filter((ctrl) => ctrl?.name === 'coursefin-subtitle')
+      .at(-1);
+    expect(updatedControl).toBeTruthy();
+    expect(updatedControl!.tooltip).toBeUndefined();
+
+    // Global CSS guard prevents Artplayer hint-- tooltips on any selector control
+    expect(indexCssRaw).toContain(".art-control-selector[class*='hint--']::before");
+    expect(indexCssRaw).toContain(".art-control-selector[class*='hint--']::after");
+    expect(indexCssRaw).toContain('display: none !important');
   });
 });
 

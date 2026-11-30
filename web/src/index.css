@@ -201,3 +201,9 @@
     background-color: var(--scrollbar-thumb-hover);
   }
 }
+
+/* Prevent Artplayer hint tooltips from covering hover-opened selector dropdowns */
+.art-video-player .art-control-selector[class*='hint--']::before,
+.art-video-player .art-control-selector[class*='hint--']::after {
+  display: none !important;
+}
