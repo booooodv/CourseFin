@@ -37,6 +37,7 @@ import type {
   LoginResponse,
   MediaFile,
   ProgressResponse,
+  PurgeMissingFilesResult,
   ScanReport,
   ScanState,
   Session,
@@ -487,6 +488,25 @@ export const api = {
   ): Promise<{ files: MediaFile[] }> {
     const qs = toQueryString(params);
     return request<{ files: MediaFile[] }>(`/api/v1/sources/${encodeURIComponent(sourceId)}/files${qs}`);
+  },
+  purgeMissingMediaFiles(
+    sourceId: string,
+    prefix?: string,
+    search?: string,
+  ): Promise<PurgeMissingFilesResult> {
+    const qs = toQueryString({
+      prefix: prefix?.trim() || undefined,
+      search: search?.trim() || undefined,
+    });
+    return request<PurgeMissingFilesResult>(
+      `/api/v1/sources/${encodeURIComponent(sourceId)}/missing-files${qs}`,
+      { method: 'DELETE' },
+    );
+  },
+  deleteMissingMediaFile(mediaFileId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/api/v1/media-files/${encodeURIComponent(mediaFileId)}`, {
+      method: 'DELETE',
+    });
   },
   listSourceSubtitles(
     sourceId: string,

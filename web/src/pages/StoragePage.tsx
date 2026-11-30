@@ -82,12 +82,15 @@ export default function StoragePage() {
   );
   const [fileSearch, setFileSearch] = useState('');
   const [loadingBrowse, setLoadingBrowse] = useState(false);
+  const [purgingMissing, setPurgingMissing] = useState(false);
+  const [deletingFileIds, setDeletingFileIds] = useState<Record<string, boolean>>({});
 
   // Scan states by source ID
   const [scanStates, setScanStates] = useState<Record<string, ScanState>>({});
   const pollTimersRef = useRef<Record<string, number>>({});
   const pollInFlightRef = useRef<Record<string, boolean>>({});
   const mountedRef = useRef(true);
+  const appliedFileSearchRef = useRef('');
   const browseStateRef = useRef({
     selectedSourceId: '',
     currentPrefix: '',
@@ -132,10 +135,12 @@ export default function StoragePage() {
       search: string,
     ) => {
       if (!sourceId) {
+        appliedFileSearchRef.current = '';
         setDirs([]);
         setFiles([]);
         return;
       }
+      const normalizedSearch = search.trim();
       setLoadingBrowse(true);
       try {
         const [dirsRes, filesRes] = await Promise.all([
@@ -145,9 +150,10 @@ export default function StoragePage() {
             status: status === 'all' ? undefined : status,
             assigned:
               assigned === 'assigned' ? 'true' : assigned === 'unassigned' ? 'false' : undefined,
-            search: search.trim() || undefined,
+            search: normalizedSearch || undefined,
           }),
         ]);
+        appliedFileSearchRef.current = normalizedSearch;
         setDirs(dirsRes.dirs ?? []);
         setFiles(filesRes.files ?? []);
       } catch (err) {
@@ -391,7 +397,90 @@ export default function StoragePage() {
     );
   }
 
+  async function refreshAfterMissingCleanup(searchApplied: string) {
+    const srcRes = await api.listSources();
+    if (!mountedRef.current) return;
+    setSources(srcRes.sources ?? []);
+    const cur = browseStateRef.current;
+    if (cur.selectedSourceId) {
+      await loadBrowseData(
+        cur.selectedSourceId,
+        cur.currentPrefix,
+        cur.fileStatusFilter,
+        cur.fileAssignedFilter,
+        searchApplied,
+      );
+    }
+  }
+
+  async function handlePurgeUnassignedMissing() {
+    if (!selectedSource || purgingMissing) return;
+    const appliedSearch = appliedFileSearchRef.current;
+    setPurgingMissing(true);
+    setError(null);
+    try {
+      const res = await api.purgeMissingMediaFiles(
+        selectedSource.id,
+        currentPrefix,
+        appliedSearch,
+      );
+      if (!mountedRef.current) return;
+      await refreshAfterMissingCleanup(appliedSearch);
+      if (!mountedRef.current) return;
+      if (res.deleted_count > 0 && res.skipped_assigned_count > 0) {
+        toast.success(
+          `已清理 ${res.deleted_count} 条未入课缺失记录（保留 ${res.skipped_assigned_count} 条已入课缺失记录）`,
+        );
+      } else if (res.deleted_count > 0) {
+        toast.success(`已清理 ${res.deleted_count} 条未入课缺失记录`);
+      } else if (res.skipped_assigned_count > 0) {
+        toast.info(
+          `当前范围内没有可清理的未入课缺失记录（已保留 ${res.skipped_assigned_count} 条已入课缺失记录）`,
+        );
+      } else {
+        toast.info('当前范围内没有未入课的缺失记录');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '清理未入课缺失记录失败';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      if (mountedRef.current) {
+        setPurgingMissing(false);
+      }
+    }
+  }
+
+  async function handleDeleteMissingFile(file: MediaFile) {
+    if (deletingFileIds[file.id] || purgingMissing) return;
+    const appliedSearch = appliedFileSearchRef.current;
+    setDeletingFileIds((prev) => ({ ...prev, [file.id]: true }));
+    setError(null);
+    try {
+      await api.deleteMissingMediaFile(file.id);
+      if (!mountedRef.current) return;
+      await refreshAfterMissingCleanup(appliedSearch);
+      if (!mountedRef.current) return;
+      toast.success(`已移除缺失记录「${file.file_name}」`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '移除缺失记录失败';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      if (mountedRef.current) {
+        setDeletingFileIds((prev) => {
+          const next = { ...prev };
+          delete next[file.id];
+          return next;
+        });
+      }
+    }
+  }
+
   const missingCount = files.filter((f) => f.status === 'missing').length;
+  const unassignedMissingCount = files.filter(
+    (f) => f.status === 'missing' && !f.assigned,
+  ).length;
   const prefixParts = currentPrefix ? currentPrefix.split('/').filter(Boolean) : [];
   const selectedSource = sources.find((s) => s.id === selectedSourceId) ?? null;
 
@@ -848,7 +937,7 @@ export default function StoragePage() {
               {/* Files list */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
                       媒体文件 ({files.length})
                     </h3>
@@ -857,6 +946,23 @@ export default function StoragePage() {
                         <AlertTriangle className="h-3 w-3" />
                         <span>{missingCount} 个文件缺失</span>
                       </span>
+                    )}
+                    {unassignedMissingCount > 0 && (
+                      <Tooltip content="仅从索引中移除当前范围内未入课的缺失记录，不影响已入课课程与磁盘文件">
+                        <button
+                          type="button"
+                          disabled={purgingMissing}
+                          onClick={() => void handlePurgeUnassignedMissing()}
+                          className="inline-flex items-center gap-1 rounded-full border border-status-danger/30 bg-status-danger-soft px-2.5 py-0.5 text-[11px] font-medium text-status-danger-ink hover:opacity-85 disabled:opacity-50 transition-opacity cursor-pointer"
+                        >
+                          {purgingMissing ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                          <span>清理未入课缺失记录 ({unassignedMissingCount})</span>
+                        </button>
+                      </Tooltip>
                     )}
                   </div>
 
@@ -980,9 +1086,28 @@ export default function StoragePage() {
                             ))}
 
                           {file.status === 'missing' ? (
-                            <span className="shrink-0 rounded-full border border-status-danger/30 bg-status-danger-soft px-2.5 py-0.5 text-[11px] font-medium text-status-danger-ink">
-                              缺失
-                            </span>
+                            <>
+                              <span className="shrink-0 rounded-full border border-status-danger/30 bg-status-danger-soft px-2.5 py-0.5 text-[11px] font-medium text-status-danger-ink">
+                                缺失
+                              </span>
+                              {!file.assigned && (
+                                <Tooltip content="从索引中移除此未入课缺失记录（不影响磁盘文件）">
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(deletingFileIds[file.id]) || purgingMissing}
+                                    aria-label={`移除缺失记录 ${file.file_name}`}
+                                    onClick={() => void handleDeleteMissingFile(file)}
+                                    className="rounded-lg p-1 text-ink-muted hover:bg-status-danger-soft hover:text-status-danger-ink disabled:opacity-50 transition-colors cursor-pointer"
+                                  >
+                                    {deletingFileIds[file.id] ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                </Tooltip>
+                              )}
+                            </>
                           ) : (
                             <span className="shrink-0 rounded-full border border-status-success/30 bg-status-success-soft px-2.5 py-0.5 text-[11px] font-medium text-status-success-ink">
                               正常

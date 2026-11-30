@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { ToastProvider } from '../components/Toast';
 import StoragePage from '../pages/StoragePage';
 import type { IndexedDir, MediaFile, StorageSource } from '../types/coursefin';
 
@@ -373,6 +374,191 @@ describe('StoragePage course assignment indicators', () => {
 
     expect(await screen.findByText(/字幕：0（已匹配 0）/)).toBeInTheDocument();
     expect(screen.getByText(/内嵌字幕：2 个视频/)).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(LEGACY_CLASS_REGEX);
+  });
+
+  it('StoragePage allows deleting individual and bulk unassigned missing records while protecting assigned missing files', async () => {
+    const sources: StorageSource[] = [
+      {
+        id: 'src-1',
+        name: '主课程盘',
+        driver: 'local',
+        root_path: '/courses/main',
+        config_json: '{}',
+        enabled: true,
+        media_count: 1,
+        assigned_count: 0,
+        unassigned_count: 1,
+        created_at: '2026-11-30T00:00:00Z',
+        updated_at: '2026-11-30T00:00:00Z',
+      },
+    ];
+
+    let filesState: MediaFile[] = [
+      {
+        id: 'mf-active',
+        source_id: 'src-1',
+        relative_path: 'go/01_active.mp4',
+        file_name: '01_active.mp4',
+        file_size: 1024,
+        mod_time: '2026-11-30T00:00:00Z',
+        status: 'active',
+        duration_ms: 60000,
+        container: 'mp4',
+        video_codec: 'h264',
+        audio_codec: 'aac',
+        width: 1920,
+        height: 1080,
+        bitrate: 1000000,
+        thumbnail_path: '',
+        assigned: false,
+        courses: [],
+        created_at: '2026-11-30T00:00:00Z',
+        updated_at: '2026-11-30T00:00:00Z',
+      },
+      {
+        id: 'mf-miss-1',
+        source_id: 'src-1',
+        relative_path: 'go/unassigned_1.mp4',
+        file_name: 'unassigned_1.mp4',
+        file_size: 1024,
+        mod_time: '2026-11-30T00:00:00Z',
+        status: 'missing',
+        duration_ms: 60000,
+        container: 'mp4',
+        video_codec: 'h264',
+        audio_codec: 'aac',
+        width: 1920,
+        height: 1080,
+        bitrate: 1000000,
+        thumbnail_path: '',
+        assigned: false,
+        courses: [],
+        created_at: '2026-11-30T00:00:00Z',
+        updated_at: '2026-11-30T00:00:00Z',
+      },
+      {
+        id: 'mf-miss-2',
+        source_id: 'src-1',
+        relative_path: 'go/unassigned_2.mp4',
+        file_name: 'unassigned_2.mp4',
+        file_size: 1024,
+        mod_time: '2026-11-30T00:00:00Z',
+        status: 'missing',
+        duration_ms: 60000,
+        container: 'mp4',
+        video_codec: 'h264',
+        audio_codec: 'aac',
+        width: 1920,
+        height: 1080,
+        bitrate: 1000000,
+        thumbnail_path: '',
+        assigned: false,
+        courses: [],
+        created_at: '2026-11-30T00:00:00Z',
+        updated_at: '2026-11-30T00:00:00Z',
+      },
+      {
+        id: 'mf-miss-assigned',
+        source_id: 'src-1',
+        relative_path: 'go/assigned_gone.mp4',
+        file_name: 'assigned_gone.mp4',
+        file_size: 1024,
+        mod_time: '2026-11-30T00:00:00Z',
+        status: 'missing',
+        duration_ms: 60000,
+        container: 'mp4',
+        video_codec: 'h264',
+        audio_codec: 'aac',
+        width: 1920,
+        height: 1080,
+        bitrate: 1000000,
+        thumbnail_path: '',
+        assigned: true,
+        courses: [{ id: 'c1', title: 'Go 实战' }],
+        created_at: '2026-11-30T00:00:00Z',
+        updated_at: '2026-11-30T00:00:00Z',
+      },
+    ];
+
+    const singleDeleteUrls: string[] = [];
+    const bulkPurgeUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('/api/v1/sources') && method === 'GET') {
+          return jsonResponse({ sources });
+        }
+        if (url.endsWith('/api/v1/libraries') && method === 'GET') {
+          return jsonResponse({ libraries: [] });
+        }
+        if (url.endsWith('/api/v1/sources/src-1/scan/status') && method === 'GET') {
+          return jsonResponse({ source_id: 'src-1', running: false });
+        }
+        if (url.includes('/api/v1/sources/src-1/dirs') && method === 'GET') {
+          return jsonResponse({ dirs: [] });
+        }
+        if (url.includes('/api/v1/sources/src-1/files') && method === 'GET') {
+          return jsonResponse({ files: filesState });
+        }
+        if (url.endsWith('/api/v1/media-files/mf-miss-1') && method === 'DELETE') {
+          singleDeleteUrls.push(url);
+          filesState = filesState.filter((f) => f.id !== 'mf-miss-1');
+          return jsonResponse({ ok: true });
+        }
+        if (url.includes('/api/v1/sources/src-1/missing-files') && method === 'DELETE') {
+          bulkPurgeUrls.push(url);
+          const skippedAssigned = filesState.filter((f) => f.status === 'missing' && f.assigned).length;
+          const deleted = filesState.filter((f) => f.status === 'missing' && !f.assigned).length;
+          filesState = filesState.filter((f) => !(f.status === 'missing' && !f.assigned));
+          return jsonResponse({ deleted_count: deleted, skipped_assigned_count: skippedAssigned });
+        }
+        return jsonResponse({ error: 'not found' }, 404);
+      }),
+    );
+
+    const { container } = render(
+      <MemoryRouter>
+        <ToastProvider>
+          <StoragePage />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('3 个文件缺失')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /清理未入课缺失记录 \(2\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除缺失记录 unassigned_1.mp4' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除缺失记录 unassigned_2.mp4' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '移除缺失记录 assigned_gone.mp4' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '移除缺失记录 01_active.mp4' })).toBeNull();
+    expect(container.innerHTML).not.toMatch(LEGACY_CLASS_REGEX);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '移除缺失记录 unassigned_1.mp4' }));
+
+    await waitFor(() => {
+      expect(singleDeleteUrls).toHaveLength(1);
+      expect(screen.getByRole('button', { name: /清理未入课缺失记录 \(1\)/ })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/已移除缺失记录「unassigned_1\.mp4」/)).toBeInTheDocument();
+
+    // Typing search draft without submitting MUST NOT send draft search to bulk purge
+    const searchInput = screen.getByPlaceholderText('搜索文件名...');
+    await user.type(searchInput, 'draft-not-submitted');
+
+    await user.click(screen.getByRole('button', { name: /清理未入课缺失记录 \(1\)/ }));
+
+    await waitFor(() => {
+      expect(bulkPurgeUrls).toHaveLength(1);
+      expect(bulkPurgeUrls[0]).not.toContain('draft-not-submitted');
+      expect(screen.queryByRole('button', { name: /清理未入课缺失记录/ })).toBeNull();
+    });
+    expect(screen.getByText(/已清理 1 条未入课缺失记录（保留 1 条已入课缺失记录）/)).toBeInTheDocument();
+    expect(screen.getByText('assigned_gone.mp4')).toBeInTheDocument();
+    expect(screen.getByText('01_active.mp4')).toBeInTheDocument();
     expect(container.innerHTML).not.toMatch(LEGACY_CLASS_REGEX);
   });
 });

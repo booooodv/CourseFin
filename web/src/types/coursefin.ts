@@ -391,6 +391,11 @@ export interface MediaFile {
   updated_at: string;
 }
 
+export interface PurgeMissingFilesResult {
+  deleted_count: number;
+  skipped_assigned_count: number;
+}
+
 export interface PreviewLesson {
   media_file_id: string;
   relative_path: string;
