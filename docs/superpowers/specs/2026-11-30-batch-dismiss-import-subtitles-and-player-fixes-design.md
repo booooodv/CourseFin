@@ -1,7 +1,7 @@
 # CourseFin v1.7.1 日常使用 4 项体验缺陷修复设计文档
 
 - **Date:** 2026-11-30
-- **Status:** Ready for user approval (builder check completed)
+- **Status:** Implemented
 - **Repository:** `CourseFin`
 - **Scope Size:** 中型修复批次（4 个独立且边界清晰的端到端缺陷，跨 Go 后端与 React/TypeScript 前端）
 
