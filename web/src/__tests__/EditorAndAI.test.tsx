@@ -442,6 +442,118 @@ describe('ImportCourseModal', () => {
     });
     expect(onImported).toHaveBeenCalledTimes(1);
   });
+
+  it('ImportCourseModal displays embedded and external subtitle badges and preserves them after AI reorganization', async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/import/preview') && init?.method === 'POST') {
+        return jsonResponse({
+          source_id: 'src-1',
+          dir_rel_path: 'mkv-course',
+          course_title: 'mkv-course',
+          cover_rel_path: '',
+          total_files: 2,
+          subtitle_lessons: 2,
+          external_subtitle_lessons: 1,
+          embedded_subtitle_lessons: 2,
+          chapters: [
+            {
+              title: '正片',
+              sort_order: 1,
+              lessons: [
+                {
+                  media_file_id: 'mf-10',
+                  relative_path: 'mkv-course/01_emb.mkv',
+                  file_name: '01_emb.mkv',
+                  title: '01_emb',
+                  duration_ms: 300000,
+                  sort_order: 1,
+                  has_external_subtitle: false,
+                  has_embedded_subtitle: true,
+                  embedded_subtitle_count: 2,
+                  subtitle_source: 'embedded_subtitle',
+                },
+                {
+                  media_file_id: 'mf-11',
+                  relative_path: 'mkv-course/02_both.mkv',
+                  file_name: '02_both.mkv',
+                  title: '02_both',
+                  duration_ms: 420000,
+                  sort_order: 2,
+                  has_external_subtitle: true,
+                  has_embedded_subtitle: true,
+                  embedded_subtitle_count: 1,
+                  subtitle_source: 'external_subtitle',
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/api/v1/import/ai/organize') && init?.method === 'POST') {
+        return jsonResponse({
+          title: 'MKV 内嵌字幕实战',
+          overview: '整理后课程简介',
+          tags: ['实战'],
+          chapters: [
+            {
+              title: '重排章节一',
+              lessons: [
+                { media_file_id: 'mf-11', title: '重排后双字幕节' },
+                { media_file_id: 'mf-10', title: '重排后纯内嵌节' },
+              ],
+            },
+          ],
+        });
+      }
+      return jsonResponse({ error: 'not found' }, 404);
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const { container } = render(
+      <MemoryRouter>
+        <ToastProvider>
+          <ImportCourseModal
+            isOpen={true}
+            sourceId="src-1"
+            dirRelPath="mkv-course"
+            libraries={sampleLibraries}
+            onClose={vi.fn()}
+            onImported={vi.fn()}
+          />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('找到内嵌字幕（2 节）')).toBeInTheDocument();
+    expect(screen.getByText('找到外挂字幕（1 节）')).toBeInTheDocument();
+
+    const mf10Input = screen.getByDisplayValue('01_emb');
+    const mf10Row = mf10Input.closest('div')!;
+    expect(within(mf10Row).getByText('内嵌字幕')).toBeInTheDocument();
+    expect(within(mf10Row).queryByText('外挂字幕')).toBeNull();
+
+    const mf11Input = screen.getByDisplayValue('02_both');
+    const mf11Row = mf11Input.closest('div')!;
+    expect(within(mf11Row).getByText('外挂字幕')).toBeInTheDocument();
+    expect(within(mf11Row).getByText('内嵌字幕')).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(LEGACY_CLASS_REGEX);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /AI 智能整理/ }));
+    expect(await screen.findByText('MKV 内嵌字幕实战')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /应用到导入表单/ }));
+
+    // After chapter reorganization, mf-10 moved to index 1 must still keep embedded-only badge,
+    // and mf-11 moved to index 0 must keep both external + embedded badges.
+    const reorderedMf10Row = (await screen.findByDisplayValue('重排后纯内嵌节')).closest('div')!;
+    expect(within(reorderedMf10Row).getByText('内嵌字幕')).toBeInTheDocument();
+    expect(within(reorderedMf10Row).queryByText('外挂字幕')).toBeNull();
+
+    const reorderedMf11Row = screen.getByDisplayValue('重排后双字幕节').closest('div')!;
+    expect(within(reorderedMf11Row).getByText('外挂字幕')).toBeInTheDocument();
+    expect(within(reorderedMf11Row).getByText('内嵌字幕')).toBeInTheDocument();
+  });
 });
 
 describe('CourseEditorPage', () => {

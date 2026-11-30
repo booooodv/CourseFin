@@ -405,7 +405,7 @@ func (h *handler) handleAIOrganize(w http.ResponseWriter, r *http.Request) {
 		for _, l := range ch.Lessons {
 			meta := mfMeta[l.MediaFileID]
 			excerpt := ""
-			if remainingBudget > 0 && meta.hasSub {
+			if remainingBudget > 0 && (meta.hasSub || meta.hasEmbeddedSub) {
 				excerpt = h.readSubtitleExcerpt(ctx, meta, ai.DefaultPerLessonSubtitleChars)
 				if excerpt != "" {
 					remainingBudget -= utf8.RuneCountInString(excerpt)
@@ -546,7 +546,7 @@ func (h *handler) handleImportAIOrganize(w http.ResponseWriter, r *http.Request)
 			mid := normalizeID(l.MediaFileID)
 			meta := mfMeta[mid]
 			excerpt := ""
-			if remainingBudget > 0 && meta.hasSub {
+			if remainingBudget > 0 && (meta.hasSub || meta.hasEmbeddedSub) {
 				excerpt = h.readSubtitleExcerpt(ctx, meta, ai.DefaultPerLessonSubtitleChars)
 				if excerpt != "" {
 					remainingBudget -= utf8.RuneCountInString(excerpt)
@@ -597,14 +597,16 @@ func (h *handler) handleImportAIOrganize(w http.ResponseWriter, r *http.Request)
 }
 
 type lessonMediaSubtitleMeta struct {
-	sourceID     string
-	fileName     string
-	relativePath string
-	hasSub       bool
-	driver       string
-	rootPath     string
-	configJSON   string
-	subRelPath   string
+	mediaFileID    string
+	sourceID       string
+	fileName       string
+	relativePath   string
+	hasSub         bool
+	hasEmbeddedSub bool
+	driver         string
+	rootPath       string
+	configJSON     string
+	subRelPath     string
 }
 
 func (h *handler) loadLessonMediaAndSubtitles(ctx context.Context, course *catalog.CourseDetail, includeSubtitles bool) (map[string]lessonMediaSubtitleMeta, error) {
@@ -636,22 +638,24 @@ func (h *handler) loadMediaAndSubtitlesByIDs(ctx context.Context, mfIDs []string
 	inClause := strings.Join(placeholders, ",")
 
 	rows, err := h.db.QueryContext(ctx, `
-		SELECT id, source_id, file_name, relative_path
+		SELECT id, source_id, file_name, relative_path, COALESCE(streams_json, '[]')
 		FROM media_files
 		WHERE id IN (`+inClause+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var mid, sid, fn, rp string
-		if err := rows.Scan(&mid, &sid, &fn, &rp); err != nil {
+		var mid, sid, fn, rp, streamsJSON string
+		if err := rows.Scan(&mid, &sid, &fn, &rp, &streamsJSON); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		out[mid] = lessonMediaSubtitleMeta{
-			sourceID:     sid,
-			fileName:     fn,
-			relativePath: rp,
+			mediaFileID:    mid,
+			sourceID:       sid,
+			fileName:       fn,
+			relativePath:   rp,
+			hasEmbeddedSub: includeSubtitles && media.HasEmbeddedTextSubtitle(streamsJSON),
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -694,27 +698,45 @@ func (h *handler) loadMediaAndSubtitlesByIDs(ctx context.Context, mfIDs []string
 }
 
 func (h *handler) readSubtitleExcerpt(ctx context.Context, meta lessonMediaSubtitleMeta, maxRunes int) string {
-	provider, err := h.registry.ProviderFor(meta.driver, meta.rootPath, meta.configJSON)
-	if err != nil {
-		return ""
-	}
-	rc, err := provider.Open(ctx, meta.subRelPath)
-	if err != nil {
-		return ""
-	}
-	defer rc.Close()
+	if meta.hasSub {
+		provider, err := h.registry.ProviderFor(meta.driver, meta.rootPath, meta.configJSON)
+		if err != nil {
+			return ""
+		}
+		rc, err := provider.Open(ctx, meta.subRelPath)
+		if err != nil {
+			return ""
+		}
+		defer rc.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(rc, maxSubtitleExcerptRead+1))
-	if err != nil || len(raw) == 0 {
-		return ""
-	}
-	truncated := len(raw) > maxSubtitleExcerptRead
-	if truncated {
-		raw = raw[:maxSubtitleExcerptRead]
-		raw = trimTruncatedSubtitleBytes(raw)
+		raw, err := io.ReadAll(io.LimitReader(rc, maxSubtitleExcerptRead+1))
+		if err != nil || len(raw) == 0 {
+			return ""
+		}
+		if len(raw) > maxSubtitleExcerptRead {
+			raw = raw[:maxSubtitleExcerptRead]
+			raw = trimTruncatedSubtitleBytes(raw)
+		}
+
+		text := media.DecodeSubtitleToUTF8(raw)
+		return extractSubtitlePlainExcerpt(text, maxRunes)
 	}
 
-	text := media.DecodeSubtitleToUTF8(raw)
+	if meta.hasEmbeddedSub && h.media != nil && meta.mediaFileID != "" {
+		vttText, _, _, found, err := h.media.ExtractBestSubtitleVTT(ctx, meta.mediaFileID)
+		if err != nil || !found {
+			return ""
+		}
+		return extractSubtitlePlainExcerpt(vttText, maxRunes)
+	}
+
+	return ""
+}
+
+func extractSubtitlePlainExcerpt(text string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	var parts []string
 	for _, line := range strings.Split(text, "\n") {

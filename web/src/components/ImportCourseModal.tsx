@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  Captions,
   Check,
   FolderInput,
   Loader2,
@@ -571,9 +572,23 @@ export default function ImportCourseModal({
               {/* Inferred Chapters & Lessons */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                  <span className="font-semibold text-ink-primary">
-                    识别到的章节与课时（共 {preview.total_files} 个视频）
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-ink-primary">
+                      识别到的章节与课时（共 {preview.total_files} 个视频）
+                    </span>
+                    {(preview.embedded_subtitle_lessons ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-status-success/30 bg-status-success-soft px-2 py-0.5 text-[11px] font-medium text-status-success-ink">
+                        <Captions className="h-3 w-3 shrink-0" />
+                        <span>找到内嵌字幕（{preview.embedded_subtitle_lessons} 节）</span>
+                      </span>
+                    )}
+                    {(preview.external_subtitle_lessons ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-accent-ring/40 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-ink">
+                        <Captions className="h-3 w-3 shrink-0" />
+                        <span>找到外挂字幕（{preview.external_subtitle_lessons} 节）</span>
+                      </span>
+                    )}
+                  </div>
                   {preview.cover_rel_path && (
                     <span className="font-medium text-status-success-ink">
                       已自动检测封面：{preview.cover_rel_path}
@@ -614,6 +629,16 @@ export default function ImportCourseModal({
                                 onChange={(e) => updateLessonTitle(chIdx, lIdx, e.target.value)}
                                 className="flex-1 rounded-xl border border-subtle bg-card px-2.5 py-1 text-xs text-ink-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-ring transition-colors"
                               />
+                              {orig?.has_external_subtitle && (
+                                <span className="inline-flex items-center rounded-full border border-accent-ring/40 bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent-ink shrink-0">
+                                  外挂字幕
+                                </span>
+                              )}
+                              {orig?.has_embedded_subtitle && (
+                                <span className="inline-flex items-center rounded-full border border-status-success/30 bg-status-success-soft px-2 py-0.5 text-[10px] font-medium text-status-success-ink shrink-0">
+                                  内嵌字幕
+                                </span>
+                              )}
                               {durationText && (
                                 <span className="text-[11px] tabular-nums text-ink-muted shrink-0">
                                   {durationText}

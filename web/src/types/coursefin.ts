@@ -322,6 +322,8 @@ export interface ScanReport {
   probed_videos: number;
   total_subtitles: number;
   matched_subtitles?: number;
+  embedded_subtitles?: number;
+  embedded_subtitle_videos?: number;
   errors?: string[];
 }
 
@@ -396,6 +398,10 @@ export interface PreviewLesson {
   title: string;
   duration_ms: number;
   sort_order: number;
+  has_external_subtitle?: boolean;
+  has_embedded_subtitle?: boolean;
+  embedded_subtitle_count?: number;
+  subtitle_source?: string;
 }
 
 export interface PreviewChapter {
@@ -411,6 +417,9 @@ export interface ImportPreview {
   cover_rel_path?: string;
   chapters: PreviewChapter[];
   total_files: number;
+  subtitle_lessons?: number;
+  external_subtitle_lessons?: number;
+  embedded_subtitle_lessons?: number;
 }
 
 export interface CommitImportLesson {

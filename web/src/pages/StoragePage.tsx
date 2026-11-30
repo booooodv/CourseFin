@@ -647,6 +647,11 @@ export default function StoragePage() {
                           ? `字幕：${st.last_report.total_subtitles}（已匹配 ${st.last_report.matched_subtitles}）`
                           : `字幕：${st.last_report.total_subtitles}`}
                       </span>
+                      {(st.last_report.embedded_subtitle_videos ?? 0) > 0 && (
+                        <span className="font-medium text-status-success-ink">
+                          内嵌字幕：{st.last_report.embedded_subtitle_videos} 个视频
+                        </span>
+                      )}
                       {st.last_report.missing_videos > 0 && (
                         <span className="font-medium text-status-warning-ink">
                           缺失：{st.last_report.missing_videos}

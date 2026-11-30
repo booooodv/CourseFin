@@ -3274,6 +3274,205 @@ func TestDecoupledTranscriptionAndChapterBatchAPIs(t *testing.T) {
 	}
 }
 
+func TestImportAndCourseAIOrganizeExtractsEmbeddedSubtitles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script for fake ffmpeg")
+	}
+
+	dataDir := t.TempDir()
+	mediaDir := t.TempDir()
+	fakeFFmpeg := filepath.Join(t.TempDir(), "ffmpeg")
+	script := "#!/bin/sh\nprintf 'WEBVTT\\n\\n00:00:01.000 --> 00:00:03.000\\n内嵌字幕课程核心知识点\\n'\n"
+	if err := os.WriteFile(fakeFFmpeg, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake ffmpeg: %v", err)
+	}
+
+	conn, err := db.Open(dataDir)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	reg := storage.NewRegistry()
+	authSvc := auth.NewService(conn)
+	scanSvc := scanner.NewService(conn, dataDir, reg, &fakeProber{})
+	catSvc := catalog.NewService(conn, dataDir)
+	catSvc.SetRegistry(reg)
+	mediaSvc := media.NewService(conn, dataDir, reg, fakeFFmpeg)
+	t.Cleanup(func() { _ = mediaSvc.Close() })
+
+	h := api.NewHandler(api.Deps{
+		DB:          conn,
+		DataDir:     dataDir,
+		BaseURLHint: "http://localhost:8096",
+		Registry:    reg,
+		Auth:        authSvc,
+		Scanner:     scanSvc,
+		Catalog:     catSvc,
+		Media:       mediaSvc,
+	})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	env := &apiTestEnv{
+		db:       conn,
+		dataDir:  dataDir,
+		mediaDir: mediaDir,
+		registry: reg,
+		authSvc:  authSvc,
+		scanSvc:  scanSvc,
+		catSvc:   catSvc,
+		mediaSvc: mediaSvc,
+		handler:  h,
+		server:   srv,
+	}
+
+	if _, err := env.authSvc.SetupAdmin(context.Background(), "admin", "secret123"); err != nil {
+		t.Fatalf("SetupAdmin: %v", err)
+	}
+	sess, _, err := env.authSvc.Login(context.Background(), "admin", "secret123", auth.DeviceInfo{DeviceID: "emb-ai-test"})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	token := sess.Token
+
+	courseDir := filepath.Join(env.mediaDir, "EmbAICourse")
+	writeDummyFile(t, filepath.Join(courseDir, "01_emb.mkv"), []byte("video-emb"))
+	writeDummyFile(t, filepath.Join(courseDir, "02_bmp.mkv"), []byte("video-bmp"))
+
+	src, err := env.catSvc.CreateSource(context.Background(), "EmbAIDisk", "local", env.mediaDir)
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if _, err := env.scanSvc.ScanSource(context.Background(), src.ID); err != nil {
+		t.Fatalf("ScanSource: %v", err)
+	}
+
+	// Set embedded text subtitle streams on 01_emb.mkv and bitmap-only subtitle on 02_bmp.mkv
+	if _, err := conn.Exec(
+		`UPDATE media_files SET streams_json = ? WHERE source_id = ? AND file_name = ?`,
+		`[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"subrip","tags":{"language":"chi"}}]`,
+		src.ID, "01_emb.mkv",
+	); err != nil {
+		t.Fatalf("update 01_emb streams: %v", err)
+	}
+	if _, err := conn.Exec(
+		`UPDATE media_files SET streams_json = ? WHERE source_id = ? AND file_name = ?`,
+		`[{"index":0,"codec_type":"video","codec_name":"h264"},{"index":1,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle","tags":{"language":"eng"}}]`,
+		src.ID, "02_bmp.mkv",
+	); err != nil {
+		t.Fatalf("update 02_bmp streams: %v", err)
+	}
+
+	preview, err := env.catSvc.PreviewDirectoryImport(context.Background(), src.ID, "EmbAICourse")
+	if err != nil {
+		t.Fatalf("PreviewDirectoryImport: %v", err)
+	}
+	mfEmb := preview.Chapters[0].Lessons[0].MediaFileID
+	mfBmp := preview.Chapters[0].Lessons[1].MediaFileID
+
+	var mu sync.Mutex
+	var prompts []string
+	var modeCourse bool
+	var lessonIDs [2]string
+	mockAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		prompts = append(prompts, string(body))
+		isCourse := modeCourse
+		ids := lessonIDs
+		mu.Unlock()
+
+		firstID, secondID := mfEmb, mfBmp
+		if isCourse {
+			firstID, secondID = ids[0], ids[1]
+		}
+		prop := map[string]any{
+			"title":    "内嵌字幕测试课",
+			"overview": "概要",
+			"tags":     []string{"字幕"},
+			"chapters": []map[string]any{
+				{
+					"title": "第一章",
+					"lessons": []map[string]any{
+						{"lesson_id": firstID, "title": "第一节（内嵌文本）"},
+						{"lesson_id": secondID, "title": "第二节（位图字幕）"},
+					},
+				},
+			},
+		}
+		pb, _ := json.Marshal(prop)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]string{"role": "assistant", "content": string(pb)}},
+			},
+		})
+	}))
+	defer mockAI.Close()
+
+	resp, raw := env.doJSON(t, http.MethodPut, "/api/v1/settings", map[string]any{
+		"ai_base_url":           mockAI.URL + "/v1",
+		"ai_api_key":            "sk-emb",
+		"ai_model":              "gpt-4o-mini",
+		"ai_max_subtitle_chars": 2000,
+	}, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /settings = %d: %s", resp.StatusCode, raw)
+	}
+
+	// 1. Import AI organize extracts embedded text subtitle excerpt while skipping bitmap-only track
+	resp, raw = env.doJSON(t, http.MethodPost, "/api/v1/import/ai/organize", map[string]any{
+		"source_id":    src.ID,
+		"dir_rel_path": "EmbAICourse",
+		"title":        "EmbAICourse",
+		"chapters": []map[string]any{
+			{
+				"title": "正片",
+				"lessons": []map[string]any{
+					{"media_file_id": mfEmb, "title": "01_emb"},
+					{"media_file_id": mfBmp, "title": "02_bmp"},
+				},
+			},
+		},
+	}, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/import/ai/organize = %d: %s", resp.StatusCode, raw)
+	}
+
+	mu.Lock()
+	importPrompt := prompts[len(prompts)-1]
+	mu.Unlock()
+	if !strings.Contains(importPrompt, "内嵌字幕课程核心知识点") {
+		t.Fatalf("expected embedded subtitle excerpt in import AI organize prompt, got: %s", importPrompt)
+	}
+
+	// 2. Commit course and verify POST /courses/{id}/ai/organize also extracts embedded subtitle excerpt
+	course, err := env.catSvc.CommitDirectoryImport(context.Background(), catalog.CommitImportInput{
+		SourceID:   src.ID,
+		DirRelPath: "EmbAICourse",
+	})
+	if err != nil {
+		t.Fatalf("CommitDirectoryImport: %v", err)
+	}
+	mu.Lock()
+	modeCourse = true
+	lessonIDs = [2]string{course.Chapters[0].Lessons[0].ID, course.Chapters[0].Lessons[1].ID}
+	mu.Unlock()
+
+	resp, raw = env.doJSON(t, http.MethodPost, "/api/v1/courses/"+course.ID+"/ai/organize", nil, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/v1/courses/{id}/ai/organize = %d: %s", resp.StatusCode, raw)
+	}
+
+	mu.Lock()
+	coursePrompt := prompts[len(prompts)-1]
+	mu.Unlock()
+	if !strings.Contains(coursePrompt, "内嵌字幕课程核心知识点") {
+		t.Fatalf("expected embedded subtitle excerpt in course AI organize prompt, got: %s", coursePrompt)
+	}
+}
+
 func TestCourseBatchDismissEndpoints(t *testing.T) {
 	var (
 		mu         sync.Mutex

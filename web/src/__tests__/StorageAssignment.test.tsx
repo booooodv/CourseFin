@@ -313,4 +313,66 @@ describe('StoragePage course assignment indicators', () => {
       expect(screen.getAllByText('全部已入课')).toHaveLength(2);
     });
   });
+
+  it('displays embedded subtitle video count in scan report alongside existing external subtitle stats', async () => {
+    const sources: StorageSource[] = [
+      {
+        id: 'src-emb',
+        name: '内嵌字幕盘',
+        driver: 'local',
+        root_path: '/courses/emb',
+        config_json: '{}',
+        enabled: true,
+        media_count: 2,
+        assigned_count: 0,
+        unassigned_count: 2,
+        created_at: '2026-11-30T00:00:00Z',
+        updated_at: '2026-11-30T00:00:00Z',
+      },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/v1/sources')) return jsonResponse({ sources });
+        if (url.endsWith('/api/v1/libraries')) return jsonResponse({ libraries: [] });
+        if (url.endsWith('/api/v1/sources/src-emb/scan/status')) {
+          return jsonResponse({
+            source_id: 'src-emb',
+            running: false,
+            last_report: {
+              source_id: 'src-emb',
+              started_at: '2026-11-30T00:00:00Z',
+              finished_at: '2026-11-30T00:00:01Z',
+              total_videos: 2,
+              added_videos: 2,
+              updated_videos: 0,
+              skipped_videos: 0,
+              missing_videos: 0,
+              restored_videos: 0,
+              probed_videos: 2,
+              total_subtitles: 0,
+              matched_subtitles: 0,
+              embedded_subtitles: 3,
+              embedded_subtitle_videos: 2,
+            },
+          });
+        }
+        if (url.includes('/api/v1/sources/src-emb/dirs')) return jsonResponse({ dirs: [] });
+        if (url.includes('/api/v1/sources/src-emb/files')) return jsonResponse({ files: [] });
+        return jsonResponse({ error: 'not found' }, 404);
+      }),
+    );
+
+    const { container } = render(
+      <MemoryRouter>
+        <StoragePage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/字幕：0（已匹配 0）/)).toBeInTheDocument();
+    expect(screen.getByText(/内嵌字幕：2 个视频/)).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(LEGACY_CLASS_REGEX);
+  });
 });
