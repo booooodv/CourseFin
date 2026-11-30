@@ -1307,6 +1307,8 @@ describe('CourseDetailPage AI Summary & LessonSummaryPanel', () => {
     let batchRun = 0;
     let pollCount = 0;
     let batchActive = false;
+    let batchDismissed = false;
+    let dismissCallCount = 0;
 
     const makeRunningBatch = (): CourseBatchSummaryJob => ({
       course_id: 'c1',
@@ -1373,6 +1375,13 @@ describe('CourseDetailPage AI Summary & LessonSummaryPanel', () => {
               });
             }
           }
+          if (batchDismissed) {
+            return jsonResponse({
+              course_id: 'c1',
+              summary_lesson_ids: ['l1'],
+              batch_job: null,
+            });
+          }
           return jsonResponse({
             course_id: 'c1',
             summary_lesson_ids: ['l1'],
@@ -1383,7 +1392,13 @@ describe('CourseDetailPage AI Summary & LessonSummaryPanel', () => {
           batchRun += 1;
           pollCount = 0;
           batchActive = true;
+          batchDismissed = false;
           return jsonResponse(makeRunningBatch(), 202);
+        }
+        if (url.endsWith('/api/v1/courses/c1/summaries/dismiss') && init?.method === 'POST') {
+          dismissCallCount += 1;
+          batchDismissed = true;
+          return jsonResponse({ ok: true });
         }
         return jsonResponse({}, 404);
       }),
@@ -1417,7 +1432,10 @@ describe('CourseDetailPage AI Summary & LessonSummaryPanel', () => {
 
     // Dismiss the error banner
     await user.click(within(sidebar).getByRole('button', { name: '关闭批量错误提示' }));
-    expect(within(sidebar).queryByText(/ASR 请求超时 504/)).toBeNull();
+    await waitFor(() => {
+      expect(dismissCallCount).toBe(1);
+      expect(within(sidebar).queryByText(/ASR 请求超时 504/)).toBeNull();
+    });
 
     // Starting a new batch auto-clears dismissed state and shows new failure details on completion
     await user.click(within(sidebar).getByRole('button', { name: /继续总结/ }));
@@ -2281,5 +2299,95 @@ describe('CourseDetailPage AI Summary & LessonSummaryPanel', () => {
       screen.getByText('批量转写已取消：已保存 10 节，可随时点击「继续转写」续跑'),
     ).toBeInTheDocument();
     expect(container.innerHTML).not.toMatch(LEGACY_CLASS_REGEX);
+  });
+
+  it('persists dismissed transcribe batch error banner across page refresh and surfaces toast on dismiss failure', async () => {
+    const course = makeCourse();
+    const playback = makePlayback();
+    let serverJob: CourseBatchSummaryJob | null = {
+      course_id: 'c1',
+      kind: 'transcribe',
+      running: false,
+      total: 4,
+      completed: 1,
+      skipped: 0,
+      failed: 1,
+      current_lesson_id: '',
+      current_lesson_title: '',
+      current_stage: 'cancelled',
+      current_message: '',
+      chunk_index: 0,
+      chunk_total: 0,
+      errors: [
+        {
+          lesson_id: 'l2',
+          lesson_title: '1.2 gRPC 实战与拦截器',
+          error: 'ai: asr request failed: context deadline exceeded',
+          error_code: 'asr_failed',
+        },
+      ],
+      started_at: '2026-11-30T00:00:00Z',
+      finished_at: '2026-11-30T00:05:00Z',
+    };
+    let dismissAttempts = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/v1/courses/c1')) return jsonResponse(course);
+        if (url.includes('/api/v1/lessons/l1/playback')) return jsonResponse(playback);
+        if (url.endsWith('/api/v1/courses/c1/summaries/status')) {
+          return jsonResponse({
+            course_id: 'c1',
+            summary_lesson_ids: [],
+            transcribe_batch_job: serverJob,
+            batch_job: null,
+          });
+        }
+        if (url.endsWith('/api/v1/courses/c1/transcripts/dismiss') && init?.method === 'POST') {
+          dismissAttempts += 1;
+          if (dismissAttempts === 1) {
+            return jsonResponse({ error: '服务器暂时不可用' }, 500);
+          }
+          serverJob = null;
+          return jsonResponse({ ok: true });
+        }
+        return jsonResponse({}, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    const firstRender = renderCoursePage();
+    expect(await screen.findByRole('heading', { name: 'Go 微服务全栈实战' })).toBeInTheDocument();
+
+    const sidebar = screen.getByRole('complementary');
+    expect(
+      await within(sidebar).findByText(/ai: asr request failed: context deadline exceeded/),
+    ).toBeInTheDocument();
+
+    // First click fails (500) -> toast error shown and banner stays visible
+    await user.click(within(sidebar).getByRole('button', { name: '关闭批量转写错误提示' }));
+    expect(await screen.findByText('服务器暂时不可用')).toBeInTheDocument();
+    expect(
+      within(sidebar).getByText(/ai: asr request failed: context deadline exceeded/),
+    ).toBeInTheDocument();
+
+    // Second click succeeds (200) -> banner disappears without emitting completion/cancel toast
+    await user.click(within(sidebar).getByRole('button', { name: '关闭批量转写错误提示' }));
+    await waitFor(() => {
+      expect(dismissAttempts).toBe(2);
+      expect(within(sidebar).queryByText(/context deadline exceeded/)).toBeNull();
+    });
+    expect(screen.queryByText(/批量转写已取消：成功/)).toBeNull();
+
+    // Remount (simulate page refresh) -> server returns null, red banner does not reappear
+    firstRender.unmount();
+    renderCoursePage();
+    expect(await screen.findByRole('heading', { name: 'Go 微服务全栈实战' })).toBeInTheDocument();
+    await waitFor(() => {
+      const remountedSidebar = screen.getByRole('complementary');
+      expect(within(remountedSidebar).queryByText(/context deadline exceeded/)).toBeNull();
+    });
   });
 });

@@ -707,6 +707,12 @@ export const api = {
       { method: 'POST' },
     );
   },
+  dismissCourseSummaries(courseId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/summaries/dismiss`,
+      { method: 'POST' },
+    );
+  },
   generateCourseTranscripts(
     courseId: string,
     modeOrOptions: 'missing_only' | 'all' | CourseBatchInput = 'missing_only',
@@ -729,6 +735,12 @@ export const api = {
   cancelCourseTranscripts(courseId: string): Promise<CourseBatchSummaryJob> {
     return request<CourseBatchSummaryJob>(
       `/api/v1/courses/${encodeURIComponent(courseId)}/transcripts/cancel`,
+      { method: 'POST' },
+    );
+  },
+  dismissCourseTranscripts(courseId: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/transcripts/dismiss`,
       { method: 'POST' },
     );
   },

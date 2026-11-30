@@ -169,13 +169,15 @@ export function shouldShowBatchBanner(
 export interface BatchSummaryBannerProps {
   batchJob: CourseBatchSummaryJob;
   cancelling?: boolean;
+  dismissing?: boolean;
   onCancel: () => void | Promise<void>;
-  onDismiss?: () => void;
+  onDismiss?: () => void | Promise<void>;
 }
 
 export function BatchSummaryBanner({
   batchJob,
   cancelling = false,
+  dismissing = false,
   onCancel,
   onDismiss,
 }: BatchSummaryBannerProps) {
@@ -199,9 +201,10 @@ export function BatchSummaryBanner({
           {onDismiss && (
             <button
               type="button"
-              onClick={onDismiss}
+              onClick={() => void onDismiss()}
+              disabled={dismissing}
               aria-label={isTranscribe ? '关闭批量转写错误提示' : '关闭批量错误提示'}
-              className="rounded-lg p-1 text-status-danger-ink hover:bg-card/60 transition-colors shrink-0 cursor-pointer"
+              className="rounded-lg p-1 text-status-danger-ink hover:bg-card/60 disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -308,16 +311,18 @@ export interface LessonSummaryPanelProps {
   batchSyncKey?: string;
   batchResultDismissed?: boolean;
   transcribeBatchResultDismissed?: boolean;
-  onDismissBatch?: () => void;
-  onDismissTranscribeBatch?: () => void;
+  onDismissBatch?: () => void | Promise<void>;
+  onDismissTranscribeBatch?: () => void | Promise<void>;
   onStartBatch: (options?: 'missing_only' | 'all' | CourseBatchInput) => void | Promise<void>;
   onCancelBatch: () => void | Promise<void>;
   onStartTranscribeBatch?: (options?: CourseBatchInput) => void | Promise<void>;
   onCancelTranscribeBatch?: () => void | Promise<void>;
   startingBatch?: boolean;
   cancellingBatch?: boolean;
+  dismissingBatch?: boolean;
   startingTranscribeBatch?: boolean;
   cancellingTranscribeBatch?: boolean;
+  dismissingTranscribeBatch?: boolean;
 }
 
 export default function LessonSummaryPanel({
@@ -339,7 +344,9 @@ export default function LessonSummaryPanel({
   onCancelTranscribeBatch,
   startingBatch = false,
   cancellingBatch = false,
+  dismissingBatch = false,
   cancellingTranscribeBatch = false,
+  dismissingTranscribeBatch = false,
 }: LessonSummaryPanelProps) {
   const { toast } = useToast();
   const lessonId = activeEntry?.lesson.id ?? null;
@@ -381,14 +388,20 @@ export default function LessonSummaryPanel({
 
   const effectiveBatchDismissed = batchResultDismissed ?? localBatchDismissed;
   const handleDismissBatch = useCallback(() => {
+    if (onDismissBatch) {
+      void onDismissBatch();
+      return;
+    }
     setLocalBatchDismissed(true);
-    onDismissBatch?.();
   }, [onDismissBatch]);
 
   const effectiveTranscribeDismissed = transcribeBatchResultDismissed ?? localTranscribeDismissed;
   const handleDismissTranscribeBatch = useCallback(() => {
+    if (onDismissTranscribeBatch) {
+      void onDismissTranscribeBatch();
+      return;
+    }
     setLocalTranscribeDismissed(true);
-    onDismissTranscribeBatch?.();
   }, [onDismissTranscribeBatch]);
 
   const activeLessonIdRef = useRef<string | null>(lessonId);
@@ -670,6 +683,7 @@ export default function LessonSummaryPanel({
     <BatchSummaryBanner
       batchJob={transcribeBatchJob}
       cancelling={cancellingTranscribeBatch}
+      dismissing={dismissingTranscribeBatch}
       onCancel={onCancelTranscribeBatch ?? (() => {})}
       onDismiss={handleDismissTranscribeBatch}
     />
@@ -679,6 +693,7 @@ export default function LessonSummaryPanel({
     <BatchSummaryBanner
       batchJob={batchJob}
       cancelling={cancellingBatch}
+      dismissing={dismissingBatch}
       onCancel={onCancelBatch}
       onDismiss={handleDismissBatch}
     />

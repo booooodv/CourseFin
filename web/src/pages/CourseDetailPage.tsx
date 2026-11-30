@@ -215,8 +215,10 @@ export default function CourseDetailPage() {
   const [transcribeBatchResultDismissed, setTranscribeBatchResultDismissed] = useState(false);
   const [startingBatch, setStartingBatch] = useState(false);
   const [cancellingBatch, setCancellingBatch] = useState(false);
+  const [dismissingBatch, setDismissingBatch] = useState(false);
   const [startingTranscribeBatch, setStartingTranscribeBatch] = useState(false);
   const [cancellingTranscribeBatch, setCancellingTranscribeBatch] = useState(false);
+  const [dismissingTranscribeBatch, setDismissingTranscribeBatch] = useState(false);
 
   const batchJobRef = useRef<CourseBatchSummaryJob | null>(null);
   batchJobRef.current = batchJob;
@@ -750,6 +752,40 @@ export default function CourseDetailPage() {
     }
   }, [courseId, cancellingTranscribeBatch, fetchCourseSummariesStatus, toast]);
 
+  const handleDismissBatch = useCallback(async () => {
+    if (!courseId || dismissingBatch || batchJobRef.current?.running) return;
+    setDismissingBatch(true);
+    try {
+      await api.dismissCourseSummaries(courseId);
+      if (activeCourseIdRef.current !== courseId) return;
+      setBatchJob(null);
+      setBatchResultDismissed(true);
+    } catch (err) {
+      if (activeCourseIdRef.current !== courseId) return;
+      const msg = err instanceof Error ? err.message : '关闭批量错误提示失败';
+      toast.error(msg);
+    } finally {
+      setDismissingBatch(false);
+    }
+  }, [courseId, dismissingBatch, toast]);
+
+  const handleDismissTranscribeBatch = useCallback(async () => {
+    if (!courseId || dismissingTranscribeBatch || transcribeBatchJobRef.current?.running) return;
+    setDismissingTranscribeBatch(true);
+    try {
+      await api.dismissCourseTranscripts(courseId);
+      if (activeCourseIdRef.current !== courseId) return;
+      setTranscribeBatchJob(null);
+      setTranscribeBatchResultDismissed(true);
+    } catch (err) {
+      if (activeCourseIdRef.current !== courseId) return;
+      const msg = err instanceof Error ? err.message : '关闭批量转写错误提示失败';
+      toast.error(msg);
+    } finally {
+      setDismissingTranscribeBatch(false);
+    }
+  }, [courseId, dismissingTranscribeBatch, toast]);
+
   const handleSeekFromSummary = useCallback((seconds: number) => {
     videoPlayerRef.current?.seekTo(seconds, true);
   }, []);
@@ -1265,16 +1301,18 @@ export default function CourseDetailPage() {
                     <BatchSummaryBanner
                       batchJob={transcribeBatchJob}
                       cancelling={cancellingTranscribeBatch}
+                      dismissing={dismissingTranscribeBatch}
                       onCancel={handleCancelTranscribeBatch}
-                      onDismiss={() => setTranscribeBatchResultDismissed(true)}
+                      onDismiss={handleDismissTranscribeBatch}
                     />
                   )}
                   {shouldShowBatchBanner(batchJob, batchResultDismissed) && (
                     <BatchSummaryBanner
                       batchJob={batchJob}
                       cancelling={cancellingBatch}
+                      dismissing={dismissingBatch}
                       onCancel={handleCancelBatch}
-                      onDismiss={() => setBatchResultDismissed(true)}
+                      onDismiss={handleDismissBatch}
                     />
                   )}
                 </div>
@@ -1520,16 +1558,18 @@ export default function CourseDetailPage() {
                   batchSyncKey={batchSyncKey}
                   batchResultDismissed={batchResultDismissed}
                   transcribeBatchResultDismissed={transcribeBatchResultDismissed}
-                  onDismissBatch={() => setBatchResultDismissed(true)}
-                  onDismissTranscribeBatch={() => setTranscribeBatchResultDismissed(true)}
+                  onDismissBatch={handleDismissBatch}
+                  onDismissTranscribeBatch={handleDismissTranscribeBatch}
                   onStartBatch={handleStartBatch}
                   onCancelBatch={handleCancelBatch}
                   onStartTranscribeBatch={handleStartTranscribeBatch}
                   onCancelTranscribeBatch={handleCancelTranscribeBatch}
                   startingBatch={startingBatch}
                   cancellingBatch={cancellingBatch}
+                  dismissingBatch={dismissingBatch}
                   startingTranscribeBatch={startingTranscribeBatch}
                   cancellingTranscribeBatch={cancellingTranscribeBatch}
+                  dismissingTranscribeBatch={dismissingTranscribeBatch}
                 />
               </div>
             )}
