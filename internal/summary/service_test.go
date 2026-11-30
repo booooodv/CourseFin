@@ -1084,7 +1084,17 @@ func TestCourseBatchContinuesOnSingleLessonFailureAndSupportsCancel(t *testing.T
 		},
 	})
 
+	releaseBatch := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseBatch) }) }
+	defer release()
+
 	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		select {
+		case <-releaseBatch:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
 		raw, _ := io.ReadAll(req.Body)
 		if strings.Contains(string(raw), "FAIL_L3_SUBTITLE") {
 			return jsonResponse(http.StatusInternalServerError, map[string]any{
@@ -1120,6 +1130,7 @@ func TestCourseBatchContinuesOnSingleLessonFailureAndSupportsCancel(t *testing.T
 		t.Fatalf("expected ErrBatchAlreadyRunning, got %v", err)
 	}
 
+	release()
 	svc.Wait()
 
 	cStatus, err := svc.GetCourseSummaryStatus(context.Background(), courseID)
