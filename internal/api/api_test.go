@@ -3473,6 +3473,133 @@ func TestImportAndCourseAIOrganizeExtractsEmbeddedSubtitles(t *testing.T) {
 	}
 }
 
+func TestMissingMediaFileCleanupEndpoints(t *testing.T) {
+	env := setupAPITestEnv(t)
+	if _, err := env.authSvc.SetupAdmin(context.Background(), "admin", "secret123"); err != nil {
+		t.Fatalf("SetupAdmin: %v", err)
+	}
+	sess, _, err := env.authSvc.Login(context.Background(), "admin", "secret123", auth.DeviceInfo{DeviceID: "missing-cleanup-api"})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	token := sess.Token
+
+	activePath := filepath.Join(env.mediaDir, "DirA", "01_keep.mp4")
+	goneAPath := filepath.Join(env.mediaDir, "DirA", "02_gone.mp4")
+	goneBPath := filepath.Join(env.mediaDir, "DirB", "03_other.mp4")
+	assignedPath := filepath.Join(env.mediaDir, "DirA", "04_assigned.mp4")
+	writeDummyFile(t, activePath, []byte("keep-video"))
+	writeDummyFile(t, goneAPath, []byte("gone-a"))
+	writeDummyFile(t, goneBPath, []byte("gone-b"))
+	writeDummyFile(t, assignedPath, []byte("assigned-video"))
+
+	src, err := env.catSvc.CreateSource(context.Background(), "CleanupDisk", "local", env.mediaDir)
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if _, err := env.scanSvc.ScanSource(context.Background(), src.ID); err != nil {
+		t.Fatalf("ScanSource 1: %v", err)
+	}
+
+	files, err := env.catSvc.ListMediaFiles(context.Background(), src.ID, "", "", "")
+	if err != nil {
+		t.Fatalf("ListMediaFiles: %v", err)
+	}
+	idByRel := make(map[string]string)
+	for _, f := range files {
+		idByRel[f.RelativePath] = f.ID
+	}
+
+	// Assign 04_assigned.mp4 into a course
+	course, err := env.catSvc.CommitDirectoryImport(context.Background(), catalog.CommitImportInput{
+		SourceID:   src.ID,
+		DirRelPath: "DirA",
+		Title:      "Protected Course",
+		Chapters: []catalog.CommitImportChapter{
+			{Title: "正片", Lessons: []catalog.CommitImportLesson{{MediaFileID: idByRel["DirA/04_assigned.mp4"], Title: "04_assigned"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CommitDirectoryImport: %v", err)
+	}
+
+	// Remove 3 files from disk and re-scan to mark them missing
+	_ = os.Remove(goneAPath)
+	_ = os.Remove(goneBPath)
+	_ = os.Remove(assignedPath)
+	if _, err := env.scanSvc.ScanSource(context.Background(), src.ID); err != nil {
+		t.Fatalf("ScanSource 2: %v", err)
+	}
+
+	// 1. Unauthenticated requests return 401
+	resp, _ := env.doJSON(t, http.MethodDelete, "/api/v1/sources/"+src.ID+"/missing-files", nil, "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth DELETE missing-files = %d, want 401", resp.StatusCode)
+	}
+	resp, _ = env.doJSON(t, http.MethodDelete, "/api/v1/media-files/"+idByRel["DirA/02_gone.mp4"], nil, "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth DELETE media-files = %d, want 401", resp.StatusCode)
+	}
+
+	// 2. Single delete guards: active -> 400, assigned missing -> 409, nonexistent -> 404
+	resp, raw := env.doJSON(t, http.MethodDelete, "/api/v1/media-files/"+idByRel["DirA/01_keep.mp4"], nil, token)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("DELETE active media = %d, want 400: %s", resp.StatusCode, raw)
+	}
+	resp, raw = env.doJSON(t, http.MethodDelete, "/api/v1/media-files/"+idByRel["DirA/04_assigned.mp4"], nil, token)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("DELETE assigned missing media = %d, want 409: %s", resp.StatusCode, raw)
+	}
+	resp, _ = env.doJSON(t, http.MethodDelete, "/api/v1/media-files/00000000000000000000000000000099", nil, token)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("DELETE unknown media = %d, want 404", resp.StatusCode)
+	}
+
+	// 3. Single delete unassigned missing -> 200 {"ok":true}
+	resp, raw = env.doJSON(t, http.MethodDelete, "/api/v1/media-files/"+idByRel["DirA/02_gone.mp4"], nil, token)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) {
+		t.Fatalf("DELETE unassigned missing media = %d: %s", resp.StatusCode, raw)
+	}
+
+	// 4. Bulk purge unknown source -> 404; scoped purge deletes DirB/03_other.mp4 while preserving DirA/04_assigned.mp4 and DirA/01_keep.mp4
+	resp, _ = env.doJSON(t, http.MethodDelete, "/api/v1/sources/00000000000000000000000000000099/missing-files", nil, token)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("DELETE unknown source missing-files = %d, want 404", resp.StatusCode)
+	}
+
+	resp, raw = env.doJSON(t, http.MethodDelete, "/api/v1/sources/"+src.ID+"/missing-files?prefix=DirB&search=other", nil, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE source missing-files (scoped) = %d: %s", resp.StatusCode, raw)
+	}
+	var purgeRes catalog.PurgeMissingResult
+	if err := json.Unmarshal(raw, &purgeRes); err != nil {
+		t.Fatalf("unmarshal PurgeMissingResult: %v", err)
+	}
+	if purgeRes.DeletedCount != 1 || purgeRes.SkippedAssignedCount != 0 {
+		t.Fatalf("scoped purgeRes = %+v, want deleted=1 skipped=0", purgeRes)
+	}
+
+	// Purge at root reports skipped assigned file and preserves course & active disk file
+	resp, raw = env.doJSON(t, http.MethodDelete, "/api/v1/sources/"+src.ID+"/missing-files", nil, token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE source missing-files (root) = %d: %s", resp.StatusCode, raw)
+	}
+	if err := json.Unmarshal(raw, &purgeRes); err != nil {
+		t.Fatalf("unmarshal root PurgeMissingResult: %v", err)
+	}
+	if purgeRes.DeletedCount != 0 || purgeRes.SkippedAssignedCount != 1 {
+		t.Fatalf("root purgeRes = %+v, want deleted=0 skipped=1", purgeRes)
+	}
+
+	gotCourse, err := env.catSvc.GetCourseDetail(context.Background(), course.ID)
+	if err != nil || len(gotCourse.Chapters) != 1 || len(gotCourse.Chapters[0].Lessons) != 1 {
+		t.Fatalf("expected assigned course intact after missing purge, got %+v err=%v", gotCourse, err)
+	}
+	if _, err := os.Stat(activePath); err != nil {
+		t.Fatalf("expected active disk file untouched, stat err=%v", err)
+	}
+}
+
 func TestCourseBatchDismissEndpoints(t *testing.T) {
 	var (
 		mu         sync.Mutex

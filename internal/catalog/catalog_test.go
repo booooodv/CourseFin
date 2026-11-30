@@ -1227,3 +1227,127 @@ func TestPreviewDirectoryImportDetectsExternalEmbeddedAndDualSubtitles(t *testin
 		t.Fatalf("mfBitmap preview = %+v", lBmp)
 	}
 }
+
+func TestPurgeAndDeleteUnassignedMissingMediaFiles(t *testing.T) {
+	ctx := context.Background()
+	svc, conn, dataDir := setupTestCatalog(t)
+
+	mediaRoot := t.TempDir()
+	src, err := svc.CreateSource(ctx, "MissingCleanupSrc", "local", mediaRoot)
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+
+	mfActive := seedMediaFile(t, conn, src.ID, "dirA/01_keep.mp4", 60000)
+	mfMissingUnassignedA := seedMediaFile(t, conn, src.ID, "dirA/02_gone.mp4", 60000)
+	mfMissingUnassignedB := seedMediaFile(t, conn, src.ID, "dirB/03_other.mp4", 60000)
+	mfMissingAssignedA := seedMediaFile(t, conn, src.ID, "dirA/04_in_course.mp4", 60000)
+	mfMissingSearch := seedMediaFile(t, conn, src.ID, "dirA/05_special.mp4", 60000)
+
+	// Mark missing rows
+	for _, mid := range []string{mfMissingUnassignedA, mfMissingUnassignedB, mfMissingAssignedA, mfMissingSearch} {
+		if _, err := conn.Exec(`UPDATE media_files SET status = 'missing' WHERE id = ?`, mid); err != nil {
+			t.Fatalf("mark missing %s: %v", mid, err)
+		}
+	}
+
+	// Create cached thumb inside dataDir/thumbs for mfMissingUnassignedA and an outside guard file for traversal protection
+	thumbsDir := filepath.Join(dataDir, "thumbs")
+	if err := os.MkdirAll(thumbsDir, 0o755); err != nil {
+		t.Fatalf("mkdir thumbs: %v", err)
+	}
+	thumbA := filepath.Join(thumbsDir, mfMissingUnassignedA+".jpg")
+	if err := os.WriteFile(thumbA, []byte("thumb-a"), 0o644); err != nil {
+		t.Fatalf("write thumbA: %v", err)
+	}
+	outsideGuard := filepath.Join(dataDir, "keep_me.txt")
+	if err := os.WriteFile(outsideGuard, []byte("safe"), 0o644); err != nil {
+		t.Fatalf("write outsideGuard: %v", err)
+	}
+	if _, err := conn.Exec(`UPDATE media_files SET thumbnail_path = ? WHERE id = ?`, "../keep_me.txt", mfMissingSearch); err != nil {
+		t.Fatalf("set traversal thumb path: %v", err)
+	}
+
+	// Seed a missing subtitle attached to mfMissingUnassignedA
+	subMissingA := id.New()
+	if _, err := conn.Exec(
+		`INSERT INTO subtitle_files (id, source_id, media_file_id, relative_path, language, title, format, is_default, status)
+		 VALUES (?, ?, ?, 'dirA/02_gone.srt', 'zh', '中文', 'srt', 1, 'missing')`,
+		subMissingA, src.ID, mfMissingUnassignedA,
+	); err != nil {
+		t.Fatalf("insert missing subtitle: %v", err)
+	}
+
+	// Assign mfMissingAssignedA to a course lesson
+	if _, err := svc.CommitDirectoryImport(ctx, catalog.CommitImportInput{
+		SourceID:   src.ID,
+		DirRelPath: "dirA",
+		Title:      "Assigned Course",
+		Chapters: []catalog.CommitImportChapter{
+			{Title: "正片", Lessons: []catalog.CommitImportLesson{{MediaFileID: mfMissingAssignedA, Title: "04_in_course"}}},
+		},
+	}); err != nil {
+		t.Fatalf("CommitDirectoryImport: %v", err)
+	}
+
+	// 1. Single delete rejects active, assigned missing, and unknown IDs
+	if err := svc.DeleteUnassignedMissingMediaFile(ctx, mfActive); !errors.Is(err, catalog.ErrInvalidInput) {
+		t.Fatalf("Delete(active) = %v, want ErrInvalidInput", err)
+	}
+	if err := svc.DeleteUnassignedMissingMediaFile(ctx, mfMissingAssignedA); !errors.Is(err, catalog.ErrConflict) {
+		t.Fatalf("Delete(assigned missing) = %v, want ErrConflict", err)
+	}
+	if err := svc.DeleteUnassignedMissingMediaFile(ctx, "00000000000000000000000000000099"); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("Delete(nonexistent) = %v, want ErrNotFound", err)
+	}
+
+	// 2. Single delete succeeds on unassigned missing file, deletes its missing subtitle & cached thumb
+	if err := svc.DeleteUnassignedMissingMediaFile(ctx, mfMissingUnassignedA); err != nil {
+		t.Fatalf("Delete(mfMissingUnassignedA): %v", err)
+	}
+	var cnt int
+	_ = conn.QueryRow(`SELECT COUNT(*) FROM media_files WHERE id = ?`, mfMissingUnassignedA).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected mfMissingUnassignedA deleted, count=%d", cnt)
+	}
+	_ = conn.QueryRow(`SELECT COUNT(*) FROM subtitle_files WHERE id = ?`, subMissingA).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatalf("expected missing subtitle %s deleted, count=%d", subMissingA, cnt)
+	}
+	if _, err := os.Stat(thumbA); !os.IsNotExist(err) {
+		t.Fatalf("expected cached thumb %s removed, stat err=%v", thumbA, err)
+	}
+
+	// 3. Scoped purge by prefix + search deletes only matching unassigned missing record
+	resScoped, err := svc.PurgeUnassignedMissingMediaFiles(ctx, src.ID, "dirA", "special")
+	if err != nil {
+		t.Fatalf("PurgeUnassignedMissingMediaFiles(scoped): %v", err)
+	}
+	if resScoped.DeletedCount != 1 || resScoped.SkippedAssignedCount != 0 {
+		t.Fatalf("scoped purge = %+v, want DeletedCount=1 SkippedAssignedCount=0", resScoped)
+	}
+	// Traversal thumb path outside dataDir/thumbs must NEVER be deleted
+	if _, err := os.Stat(outsideGuard); err != nil {
+		t.Fatalf("expected traversal outsideGuard untouched, stat err=%v", err)
+	}
+
+	// 4. Unscoped purge removes remaining unassigned missing (mfMissingUnassignedB) and skips assigned missing (mfMissingAssignedA)
+	resAll, err := svc.PurgeUnassignedMissingMediaFiles(ctx, src.ID, "", "")
+	if err != nil {
+		t.Fatalf("PurgeUnassignedMissingMediaFiles(all): %v", err)
+	}
+	if resAll.DeletedCount != 1 || resAll.SkippedAssignedCount != 1 {
+		t.Fatalf("all purge = %+v, want DeletedCount=1 SkippedAssignedCount=1", resAll)
+	}
+
+	// Verify active and assigned missing rows remain intact
+	for _, keepID := range []string{mfActive, mfMissingAssignedA} {
+		_ = conn.QueryRow(`SELECT COUNT(*) FROM media_files WHERE id = ?`, keepID).Scan(&cnt)
+		if cnt != 1 {
+			t.Fatalf("expected media_file %s preserved, count=%d", keepID, cnt)
+		}
+	}
+	if _, err := svc.PurgeUnassignedMissingMediaFiles(ctx, "00000000000000000000000000000099", "", ""); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("Purge(unknown source) = %v, want ErrNotFound", err)
+	}
+}

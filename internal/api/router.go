@@ -141,6 +141,8 @@ func NewHandler(deps Deps) http.Handler {
 			pr.Get("/sources/{id}/scan/status", h.handleScanStatus)
 			pr.Get("/sources/{id}/dirs", h.handleListDirs)
 			pr.Get("/sources/{id}/files", h.handleListFiles)
+			pr.Delete("/sources/{id}/missing-files", h.handlePurgeSourceMissingFiles)
+			pr.Delete("/media-files/{id}", h.handleDeleteMissingMediaFile)
 			pr.Get("/sources/{id}/subtitles", h.handleListSourceSubtitles)
 			pr.Put("/subtitles/{id}/bind", h.handleBindSubtitle)
 			pr.Post("/import/preview", h.handleImportPreview)

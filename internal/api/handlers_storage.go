@@ -129,6 +129,26 @@ func (h *handler) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"files": files})
 }
 
+func (h *handler) handlePurgeSourceMissingFiles(w http.ResponseWriter, r *http.Request) {
+	sourceID := normalizeID(chi.URLParam(r, "id"))
+	q := r.URL.Query()
+	res, err := h.cat.PurgeUnassignedMissingMediaFiles(r.Context(), sourceID, q.Get("prefix"), q.Get("search"))
+	if err != nil {
+		writeCatalogError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleDeleteMissingMediaFile(w http.ResponseWriter, r *http.Request) {
+	mediaFileID := normalizeID(chi.URLParam(r, "id"))
+	if err := h.cat.DeleteUnassignedMissingMediaFile(r.Context(), mediaFileID); err != nil {
+		writeCatalogError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (h *handler) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SourceID   string `json:"source_id"`

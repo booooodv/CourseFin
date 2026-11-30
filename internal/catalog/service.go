@@ -1629,6 +1629,232 @@ func (s *Service) DeleteSource(ctx context.Context, sourceID string) error {
 	return nil
 }
 
+type PurgeMissingResult struct {
+	DeletedCount         int `json:"deleted_count"`
+	SkippedAssignedCount int `json:"skipped_assigned_count"`
+}
+
+// PurgeUnassignedMissingMediaFiles removes missing media_files records (and their missing
+// sidecar subtitle_files records) under sourceID matching dirPrefix/search that are not referenced
+// by any course lesson. Original media files on disk are never touched.
+func (s *Service) PurgeUnassignedMissingMediaFiles(ctx context.Context, sourceID, dirPrefix, search string) (*PurgeMissingResult, error) {
+	sourceID = normalizeOrRaw(sourceID)
+	if _, err := s.GetSource(ctx, sourceID); err != nil {
+		return nil, err
+	}
+
+	cleanPrefix := cleanRelPrefix(dirPrefix)
+	searchLower := strings.ToLower(strings.TrimSpace(search))
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin purge missing media tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, relative_path, thumbnail_path
+		FROM media_files
+		WHERE source_id = ? AND status = 'missing'`, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("query missing media_files: %w", err)
+	}
+
+	type missingCandidate struct {
+		id        string
+		thumbPath string
+	}
+	var candidates []missingCandidate
+	var candIDs []string
+	for rows.Next() {
+		var mid, relPath, thumbPath string
+		if err := rows.Scan(&mid, &relPath, &thumbPath); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan missing media_file: %w", err)
+		}
+		if cleanPrefix != "" && !strings.HasPrefix(relPath, cleanPrefix+"/") {
+			continue
+		}
+		if searchLower != "" && !strings.Contains(strings.ToLower(relPath), searchLower) {
+			continue
+		}
+		candidates = append(candidates, missingCandidate{id: mid, thumbPath: thumbPath})
+		candIDs = append(candIDs, mid)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	assignedSet, err := loadAssignedMediaIDsTx(ctx, tx, candIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &PurgeMissingResult{}
+	var thumbsToRemove []string
+	for _, cand := range candidates {
+		if assignedSet[cand.id] {
+			res.SkippedAssignedCount++
+			continue
+		}
+		deleted, err := deleteUnassignedMissingMediaTx(ctx, tx, cand.id)
+		if err != nil {
+			if errors.Is(err, ErrConflict) {
+				res.SkippedAssignedCount++
+				continue
+			}
+			return nil, err
+		}
+		if deleted {
+			res.DeletedCount++
+			if cand.thumbPath != "" {
+				thumbsToRemove = append(thumbsToRemove, cand.thumbPath)
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit purge missing media tx: %w", err)
+	}
+	for _, tp := range thumbsToRemove {
+		s.removeCachedThumbBestEffort(tp)
+	}
+	return res, nil
+}
+
+// DeleteUnassignedMissingMediaFile deletes a single status='missing' media_files record
+// provided it is not referenced by any course lesson.
+func (s *Service) DeleteUnassignedMissingMediaFile(ctx context.Context, mediaFileID string) error {
+	mediaFileID = normalizeOrRaw(mediaFileID)
+	if mediaFileID == "" {
+		return ErrInvalidInput
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete missing media tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	var status, thumbPath string
+	err = tx.QueryRowContext(ctx, `SELECT status, thumbnail_path FROM media_files WHERE id = ?`, mediaFileID).
+		Scan(&status, &thumbPath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("query media_file %s: %w", mediaFileID, err)
+	}
+	if status != "missing" {
+		return fmt.Errorf("%w: only missing media files can be deleted", ErrInvalidInput)
+	}
+
+	var dummy int
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM lessons WHERE media_file_id = ? LIMIT 1`, mediaFileID).Scan(&dummy)
+	if err == nil {
+		return fmt.Errorf("%w: media file is referenced by a course", ErrConflict)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check media_file lesson refs: %w", err)
+	}
+
+	if _, err := deleteUnassignedMissingMediaTx(ctx, tx, mediaFileID); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete missing media tx: %w", err)
+	}
+	s.removeCachedThumbBestEffort(thumbPath)
+	return nil
+}
+
+func loadAssignedMediaIDsTx(ctx context.Context, tx *sql.Tx, mfIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(mfIDs) == 0 {
+		return out, nil
+	}
+	const chunkSize = 500
+	for start := 0; start < len(mfIDs); start += chunkSize {
+		end := start + chunkSize
+		if end > len(mfIDs) {
+			end = len(mfIDs)
+		}
+		batch := mfIDs[start:end]
+		placeholders := make([]string, len(batch))
+		args := make([]any, len(batch))
+		for i, mid := range batch {
+			placeholders[i] = "?"
+			args[i] = mid
+		}
+		rows, err := tx.QueryContext(ctx, `
+			SELECT DISTINCT media_file_id
+			FROM lessons
+			WHERE media_file_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("check assigned media_file_ids: %w", err)
+		}
+		for rows.Next() {
+			var mid string
+			if err := rows.Scan(&mid); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[mid] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+func deleteUnassignedMissingMediaTx(ctx context.Context, tx *sql.Tx, mediaFileID string) (bool, error) {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM subtitle_files WHERE media_file_id = ? AND status = 'missing'`, mediaFileID); err != nil {
+		return false, fmt.Errorf("delete missing subtitles for %s: %w", mediaFileID, err)
+	}
+	resDel, err := tx.ExecContext(ctx, `
+		DELETE FROM media_files
+		WHERE id = ? AND status = 'missing'
+		  AND NOT EXISTS (SELECT 1 FROM lessons WHERE media_file_id = media_files.id)`, mediaFileID)
+	if err != nil {
+		if isConstraintErr(err) {
+			return false, fmt.Errorf("%w: media file is referenced by a course", ErrConflict)
+		}
+		return false, fmt.Errorf("delete missing media_file %s: %w", mediaFileID, err)
+	}
+	n, _ := resDel.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *Service) removeCachedThumbBestEffort(thumbPath string) {
+	trimmed := strings.TrimSpace(thumbPath)
+	if trimmed == "" || strings.TrimSpace(s.dataDir) == "" {
+		return
+	}
+	thumbsRoot, err := filepath.Abs(filepath.Join(s.dataDir, "thumbs"))
+	if err != nil {
+		return
+	}
+	candidate := filepath.Join(thumbsRoot, filepath.FromSlash(trimmed))
+	if filepath.IsAbs(trimmed) {
+		candidate = trimmed
+	}
+	absCandidate, err := filepath.Abs(candidate)
+	if err != nil {
+		return
+	}
+	rel, err := filepath.Rel(thumbsRoot, absCandidate)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return
+	}
+	_ = os.Remove(absCandidate)
+}
+
 func cleanRelPrefix(raw string) string {
 	s := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
 	s = strings.Trim(s, "/")
