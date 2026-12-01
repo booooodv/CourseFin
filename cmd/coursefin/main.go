@@ -19,7 +19,7 @@ import (
 	"coursefin/internal/updater"
 )
 
-var version = "1.7.2"
+var version = "1.8.0"
 
 func main() {
 	if len(os.Args) > 1 {

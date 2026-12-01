@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.8.0 (2026-12-01)
+
+为 CourseFin 补齐轻量级跨端 PWA 支持（桌面与移动端可安装独立应用、静态资源加速与主题匹配断网兜底），保持单二进制轻量部署并完全兼容视频流与热重启自更新：
+
+- **Web App Manifest 与全套高清图标**：
+  - 新增 `web/public/manifest.webmanifest`（`id` / `start_url` / `scope` 均为 `/web/`，`display: "standalone"`），以及基于品牌标志生成的 `192×192`、`512×512`、`512×512`（`maskable` 安全区满铺）与 `180×180`（`apple-touch-icon.png`）图标资产；
+  - 不新增应用内安装按钮或横幅，由浏览器地址栏与系统菜单原生提供「安装 / 添加到主屏幕」入口。
+- **零依赖构建期 Service Worker 与断网提示页**：
+  - 新增轻量 Vite 构建插件与 SW 模板（`web/src/pwa/`），在构建期注入确定性版本号产出 `/web/sw.js` 并预缓存入口静态资产，激活时自动清理旧缓存；
+  - 页面导航采用 `NetworkFirst`（不缓存 `index.html`，确保服务端自更新重启后立即加载新版），断网或服务端不可达时回退至零外部依赖且匹配深浅主题的 `/web/offline.html`（支持「重新连接」与恢复联网自动刷新）；
+  - 严格放行 `/api/v1/*`、`/Videos/*`、`/Items/*`、`/System/*`、`/emby/*`、`/health`、非同源、非 `GET` 及 `Range` 流媒体请求；非 HTTPS/`localhost` 环境静默跳过注册，不影响局域网纯 HTTP 访问。
+- **动态主题栏颜色、安全区适配与 Go 服务端响应头**：
+  - 随「浅色 / 深色 / 跟随系统」三态实时同步 `<meta name="theme-color">`（`#F4F6FB` / `#0F1117`），并为顶栏、抽屉、主内容区及登录页适配 `viewport-fit=cover` 与 `env(safe-area-inset-*)`；
+  - Go 服务端为 `/web/sw.js`、`manifest.webmanifest`、`offline.html`、`assets/*` 与图标设置精确 MIME 与缓存头，并在根路径提供 `/apple-touch-icon.png` 与 `/apple-touch-icon-precomposed.png`。
+
 ## v1.7.2 (2026-11-30)
 
 修复 v1.7.1 日常使用中暴露的 4 个体验缺陷，覆盖批量转写取消、内嵌字幕识别、缺失媒体清理与播放器字幕菜单：
