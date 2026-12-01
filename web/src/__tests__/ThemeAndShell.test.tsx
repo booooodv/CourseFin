@@ -90,9 +90,11 @@ describe('ThemeContext', () => {
     delete document.documentElement.dataset.theme;
     document.documentElement.classList.remove('dark');
     document.documentElement.style.colorScheme = '';
+    document.head.querySelectorAll('meta[name="theme-color"]').forEach((el) => el.remove());
   });
 
   afterEach(() => {
+    document.head.querySelectorAll('meta[name="theme-color"]').forEach((el) => el.remove());
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       configurable: true,
@@ -212,6 +214,56 @@ describe('ThemeContext', () => {
     );
     expect(screen.getByTestId('mode')).toHaveTextContent('system');
     expect(screen.getByTestId('resolved-theme')).toHaveTextContent('light');
+  });
+
+  it('synchronizes meta[name="theme-color"] across system, dark, and light modes', async () => {
+    const user = userEvent.setup();
+    const initialMeta = document.createElement('meta');
+    initialMeta.setAttribute('name', 'theme-color');
+    initialMeta.setAttribute('media', '(prefers-color-scheme: light)');
+    initialMeta.setAttribute('content', '#F4F6FB');
+    document.head.appendChild(initialMeta);
+
+    const { triggerChange } = mockMatchMedia(true);
+
+    const { unmount } = render(
+      <ThemeProvider>
+        <ThemeProbe />
+      </ThemeProvider>
+    );
+
+    const metas = document.head.querySelectorAll('meta[name="theme-color"]');
+    expect(metas).toHaveLength(1);
+    expect(metas[0]).toHaveAttribute('content', '#0F1117');
+    expect(metas[0].hasAttribute('media')).toBe(false);
+
+    // Manual light override on dark OS
+    await user.click(screen.getByRole('button', { name: 'Set Light' }));
+    expect(metas[0]).toHaveAttribute('content', '#F4F6FB');
+
+    // Return to system and flip OS to light
+    await user.click(screen.getByRole('button', { name: 'Set System' }));
+    act(() => {
+      triggerChange(false);
+    });
+    expect(metas[0]).toHaveAttribute('content', '#F4F6FB');
+
+    // Manual dark override on light OS
+    await user.click(screen.getByRole('button', { name: 'Set Dark' }));
+    expect(metas[0]).toHaveAttribute('content', '#0F1117');
+    unmount();
+
+    // Creates meta[name="theme-color"] if absent in document.head
+    localStorage.clear();
+    document.head.querySelectorAll('meta[name="theme-color"]').forEach((el) => el.remove());
+    render(
+      <ThemeProvider>
+        <ThemeProbe />
+      </ThemeProvider>
+    );
+    const created = document.head.querySelector('meta[name="theme-color"]');
+    expect(created).not.toBeNull();
+    expect(created).toHaveAttribute('content', '#F4F6FB');
   });
 });
 

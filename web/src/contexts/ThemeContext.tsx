@@ -2,6 +2,8 @@ import type { JSX, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export const THEME_STORAGE_KEY = 'coursefin_theme';
+export const THEME_COLOR_LIGHT = '#F4F6FB';
+export const THEME_COLOR_DARK = '#0F1117';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
@@ -58,6 +60,25 @@ function getSystemPrefersDark(): boolean {
   }
 }
 
+function syncThemeColorMeta(resolved: ResolvedTheme): void {
+  if (typeof document === 'undefined' || !document.head) {
+    return;
+  }
+  const color = resolved === 'dark' ? THEME_COLOR_DARK : THEME_COLOR_LIGHT;
+  const metas = document.head.querySelectorAll('meta[name="theme-color"]');
+  let target: Element | null = metas[0] ?? null;
+  for (let i = 1; i < metas.length; i += 1) {
+    metas[i].remove();
+  }
+  if (!target) {
+    target = document.createElement('meta');
+    target.setAttribute('name', 'theme-color');
+    document.head.appendChild(target);
+  }
+  target.removeAttribute('media');
+  target.setAttribute('content', color);
+}
+
 /**
  * Provides dual-theme state ('light' | 'dark' | 'system'), persists mode to localStorage,
  * listens to OS color-scheme changes, and synchronizes documentElement theme attributes.
@@ -106,6 +127,7 @@ export function ThemeProvider({ children }: { children: ReactNode }): JSX.Elemen
     root.dataset.theme = resolvedTheme;
     root.classList.toggle('dark', resolvedTheme === 'dark');
     root.style.colorScheme = resolvedTheme;
+    syncThemeColorMeta(resolvedTheme);
   }, [resolvedTheme]);
 
   const setMode = useCallback((next: ThemeMode) => {

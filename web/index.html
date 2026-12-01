@@ -2,10 +2,15 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/web/favicon.svg" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F4F6FB" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0F1117" />
+    <link rel="manifest" href="/web/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/web/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="CourseFin" />
+    <meta name="theme-color" content="#F4F6FB" />
     <title>CourseFin - 私有课程库与学习中心</title>
     <script>
       (function () {
@@ -27,6 +32,10 @@
         root.dataset.theme = resolved;
         root.classList.toggle('dark', resolved === 'dark');
         root.style.colorScheme = resolved;
+        var themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) {
+          themeMeta.setAttribute('content', resolved === 'dark' ? '#0F1117' : '#F4F6FB');
+        }
       })();
     </script>
   </head>

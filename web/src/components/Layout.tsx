@@ -657,45 +657,47 @@ export default function Layout({ children }: LayoutProps): JSX.Element {
       </aside>
 
       {/* Mobile Top Bar (< lg) */}
-      <header className="flex lg:hidden sticky top-0 z-30 h-14 items-center justify-between bg-sidebar/90 backdrop-blur-md border-b border-subtle px-4">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            aria-label="打开导航菜单"
-            aria-expanded={mobileDrawerOpen}
-            onClick={() => setMobileDrawerOpen(true)}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-subtle bg-subtle text-ink-secondary hover:bg-muted hover:text-ink-primary transition-colors cursor-pointer"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
-
-          <Link to="/" className="flex items-center gap-2 group">
-            <CourseFinLogo className="h-8 w-8 shadow-accent transition-transform group-hover:scale-105" />
-            <span className="text-base font-bold tracking-tight text-ink-primary">CourseFin</span>
-          </Link>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {hasUpdate && (
-            <Tooltip
-              content={`发现新版本 ${latestVersionLabel}，点击前往设置页查看并更新`}
-              placement="bottom"
+      <header className="flex lg:hidden sticky top-0 z-30 min-h-14 pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] items-center bg-sidebar/90 backdrop-blur-md border-b border-subtle">
+        <div className="flex h-14 w-full items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              aria-label="打开导航菜单"
+              aria-expanded={mobileDrawerOpen}
+              onClick={() => setMobileDrawerOpen(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-subtle bg-subtle text-ink-secondary hover:bg-muted hover:text-ink-primary transition-colors cursor-pointer"
             >
-              <Link
-                to="/settings#system-update"
-                aria-label="查看新版本更新"
-                className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-status-success/30 bg-status-success-soft text-status-success-ink hover:opacity-90 transition-opacity"
+              <Menu className="h-5 w-5" />
+            </button>
+
+            <Link to="/" className="flex items-center gap-2 group">
+              <CourseFinLogo className="h-8 w-8 shadow-accent transition-transform group-hover:scale-105" />
+              <span className="text-base font-bold tracking-tight text-ink-primary">CourseFin</span>
+            </Link>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {hasUpdate && (
+              <Tooltip
+                content={`发现新版本 ${latestVersionLabel}，点击前往设置页查看并更新`}
+                placement="bottom"
               >
-                <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                <span
-                  data-testid="mobile-update-dot"
-                  aria-hidden="true"
-                  className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-status-success ring-2 ring-sidebar"
-                />
-              </Link>
-            </Tooltip>
-          )}
-          <ThemeSwitcher variant="compact" tooltipPlacement="bottom" />
+                <Link
+                  to="/settings#system-update"
+                  aria-label="查看新版本更新"
+                  className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-status-success/30 bg-status-success-soft text-status-success-ink hover:opacity-90 transition-opacity"
+                >
+                  <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                  <span
+                    data-testid="mobile-update-dot"
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-status-success ring-2 ring-sidebar"
+                  />
+                </Link>
+              </Tooltip>
+            )}
+            <ThemeSwitcher variant="compact" tooltipPlacement="bottom" />
+          </div>
         </div>
       </header>
 
@@ -711,7 +713,7 @@ export default function Layout({ children }: LayoutProps): JSX.Element {
             role="dialog"
             aria-modal="true"
             aria-label="导航菜单"
-            className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-subtle bg-sidebar shadow-float"
+            className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-subtle bg-sidebar shadow-float pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
           >
             <SidebarContent
               collapsed={false}
@@ -735,7 +737,7 @@ export default function Layout({ children }: LayoutProps): JSX.Element {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-[calc(2rem+env(safe-area-inset-bottom))]">
         <div className="mx-auto w-full max-w-[1400px]">{children ?? <Outlet />}</div>
       </main>
 

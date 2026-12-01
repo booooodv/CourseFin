@@ -87,7 +87,7 @@ export default function SetupLoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-canvas text-ink-primary flex items-center justify-center p-4 relative overflow-hidden">
+    <div className="min-h-screen bg-canvas text-ink-primary flex items-center justify-center pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] relative overflow-hidden">
       {/* Subtle ambient glow */}
       <div
         aria-hidden="true"
@@ -95,7 +95,7 @@ export default function SetupLoginPage() {
       />
 
       {/* Pre-login theme switcher */}
-      <div className="absolute top-4 right-4 z-20 sm:top-6 sm:right-6">
+      <div className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-20 sm:top-[max(1.5rem,env(safe-area-inset-top))] sm:right-[max(1.5rem,env(safe-area-inset-right))]">
         <ThemeSwitcher variant="compact" tooltipPlacement="bottom" />
       </div>
 
