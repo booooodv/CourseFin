@@ -1,12 +1,13 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { coursefinPwaPlugin } from './src/pwa/vitePwaPlugin';
 
 const backendTarget = 'http://localhost:8096';
 
 export default defineConfig({
   base: '/web/',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), coursefinPwaPlugin()],
   server: {
     proxy: {
       '/api': backendTarget,
