@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#F4F6FB" />
+    <title>离线 - CourseFin</title>
+    <script>
+      (function () {
+        var mode = 'system';
+        try {
+          var saved = localStorage.getItem('coursefin_theme');
+          if (saved === 'light' || saved === 'dark' || saved === 'system') {
+            mode = saved;
+          }
+        } catch (e) {}
+        var resolved =
+          mode === 'dark' ||
+          (mode === 'system' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches)
+            ? 'dark'
+            : 'light';
+        var root = document.documentElement;
+        root.dataset.theme = resolved;
+        root.style.colorScheme = resolved;
+        var themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) {
+          themeMeta.setAttribute('content', resolved === 'dark' ? '#0F1117' : '#F4F6FB');
+        }
+      })();
+    </script>
+    <style>
+      :root {
+        --surface-canvas: #F4F6FB;
+        --surface-card: #FFFFFF;
+        --ink-primary: #181B26;
+        --ink-muted: #5B6478;
+        --ink-inverse: #FFFFFF;
+        --border-subtle: rgba(24, 27, 38, 0.07);
+        --accent: #1E88E5;
+        --accent-hover: #1565C0;
+        --accent-ring: rgba(30, 136, 229, 0.28);
+        --shadow-float: 0 10px 30px -8px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
+        --shadow-accent: 0 6px 18px -4px rgba(30, 136, 229, 0.38);
+      }
+
+      [data-theme="dark"] {
+        --surface-canvas: #0F1117;
+        --surface-card: #181C27;
+        --ink-primary: #F1F5F9;
+        --ink-muted: #7B859D;
+        --ink-inverse: #FFFFFF;
+        --border-subtle: rgba(255, 255, 255, 0.07);
+        --accent: #3B82F6;
+        --accent-hover: #2563EB;
+        --accent-ring: rgba(59, 130, 246, 0.36);
+        --shadow-float: 0 16px 40px -8px rgba(0, 0, 0, 0.60), 0 4px 14px -2px rgba(0, 0, 0, 0.40);
+        --shadow-accent: 0 6px 20px -4px rgba(59, 130, 246, 0.44);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        background-color: var(--surface-canvas);
+        color: var(--ink-primary);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        display: flex;
+        min-height: 100dvh;
+        align-items: center;
+        justify-content: center;
+        padding:
+          max(1rem, env(safe-area-inset-top))
+          max(1rem, env(safe-area-inset-right))
+          max(1rem, env(safe-area-inset-bottom))
+          max(1rem, env(safe-area-inset-left));
+      }
+
+      .card {
+        width: 100%;
+        max-width: 26rem;
+        border-radius: 24px;
+        background-color: var(--surface-card);
+        border: 1px solid var(--border-subtle);
+        box-shadow: var(--shadow-float);
+        padding: 2.25rem 2rem;
+        text-align: center;
+      }
+
+      .logo {
+        display: inline-flex;
+        width: 3.5rem;
+        height: 3.5rem;
+        border-radius: 16px;
+        box-shadow: var(--shadow-accent);
+        margin-bottom: 1.25rem;
+      }
+
+      .logo svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.25rem;
+        font-weight: 700;
+        letter-spacing: -0.015em;
+        line-height: 1.4;
+      }
+
+      p {
+        margin: 0.625rem 0 0;
+        font-size: 0.875rem;
+        line-height: 1.65;
+        color: var(--ink-muted);
+      }
+
+      .retry-btn {
+        margin-top: 1.75rem;
+        width: 100%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 12px;
+        background-color: var(--accent);
+        color: var(--ink-inverse);
+        font-family: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        padding: 0.75rem 1.25rem;
+        cursor: pointer;
+        box-shadow: var(--shadow-accent);
+        transition: background-color 150ms ease, transform 150ms ease;
+      }
+
+      .retry-btn:hover {
+        background-color: var(--accent-hover);
+      }
+
+      .retry-btn:active {
+        transform: scale(0.99);
+      }
+
+      .retry-btn:focus-visible {
+        outline: 2px solid var(--accent-ring);
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card" role="main">
+      <div class="logo" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+          <defs>
+            <linearGradient id="cf-off-tile" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#1565C0"/>
+              <stop offset="52%" stop-color="#1E88E5"/>
+              <stop offset="100%" stop-color="#29B6F6"/>
+            </linearGradient>
+            <radialGradient id="cf-off-glow" cx="25%" cy="18%" r="72%">
+              <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.28"/>
+              <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="cf-off-deep" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#BAE6FD"/>
+              <stop offset="100%" stop-color="#E0F2FE"/>
+            </linearGradient>
+            <linearGradient id="cf-off-mid" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#E0F2FE"/>
+              <stop offset="100%" stop-color="#F0F9FF"/>
+            </linearGradient>
+            <linearGradient id="cf-off-top" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#FFFFFF"/>
+              <stop offset="100%" stop-color="#F0F9FF"/>
+            </linearGradient>
+            <clipPath id="cf-off-clip">
+              <path d="M 15.8 16.5 C 15.8 11.8, 20.9 8.8, 25.0 11.2 L 51.4 26.7 C 55.4 29.0, 55.4 35.0, 51.4 37.3 L 25.0 52.8 C 20.9 55.2, 15.8 52.2, 15.8 47.5 Z"/>
+            </clipPath>
+          </defs>
+          <rect x="0" y="0" width="64" height="64" rx="16" fill="url(#cf-off-tile)"/>
+          <rect x="0" y="0" width="64" height="64" rx="16" fill="url(#cf-off-glow)"/>
+          <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="1.5"/>
+          <g transform="translate(8, 8) scale(0.75)">
+            <g clip-path="url(#cf-off-clip)">
+              <rect x="8" y="8" width="50" height="48" fill="url(#cf-off-deep)" opacity="0.46"/>
+              <path d="M 18 8 L 58 8 L 58 32 L 29.5 32 Z" fill="url(#cf-off-top)" opacity="0.98"/>
+              <path d="M 18 56 L 29.5 32 L 58 32 L 58 56 Z" fill="url(#cf-off-mid)" opacity="0.74"/>
+              <path d="M 29.5 24.4 Q 30.5 31.0 37.1 32.0 Q 30.5 33.0 29.5 39.6 Q 28.5 33.0 21.9 32.0 Q 28.5 31.0 29.5 24.4 Z" fill="#FFFFFF" opacity="0.96"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <h1>无法连接到 CourseFin 服务器</h1>
+      <p>当前处于离线状态或服务暂不可用。请检查网络连接，或确认 CourseFin 服务正在运行。</p>
+      <button type="button" class="retry-btn" onclick="window.location.reload()">重新连接</button>
+    </main>
+    <script>
+      window.addEventListener('online', function () {
+        window.location.reload();
+      });
+    </script>
+  </body>
+</html>
