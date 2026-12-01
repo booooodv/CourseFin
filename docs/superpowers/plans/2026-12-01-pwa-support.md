@@ -1,6 +1,6 @@
 # CourseFin PWA Support Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add installable standalone PWA support to CourseFin—complete icon set, Web App Manifest, zero-dependency build-versioned Service Worker with strict static-asset caching and theme-aware offline fallback page, dynamic `theme-color` sync, mobile safe-area insets, and Go server PWA headers/root Apple touch icon—without adding new npm/Go dependencies or extra in-app install UI.
 
@@ -39,10 +39,10 @@
 - Create: `web/public/manifest.webmanifest`
 - Create: `web/public/offline.html`
 
-- [ ] **Step 1: Generate 4 PNG icons from `web/public/favicon.svg` and verify exact dimensions & alpha**
-- [ ] **Step 2: Create `web/public/manifest.webmanifest` and validate JSON**
-- [ ] **Step 3: Create theme-aware self-contained `web/public/offline.html`**
-- [ ] **Step 4: Commit manifest, icons, and offline page**
+- [x] **Step 1: Generate 4 PNG icons from `web/public/favicon.svg` and verify exact dimensions & alpha**
+- [x] **Step 2: Create `web/public/manifest.webmanifest` and validate JSON**
+- [x] **Step 3: Create theme-aware self-contained `web/public/offline.html`**
+- [x] **Step 4: Commit manifest, icons, and offline page**
 
 ---
 
@@ -62,11 +62,11 @@
   - `collectPrecacheUrlsFromBundle`, `coursefinPwaPlugin` (`web/src/pwa/vitePwaPlugin.ts`)
   - `SW_URL`, `SW_SCOPE`, `SW_UPDATE_THROTTLE_MS`, `RegisterSWOptions`, `registerServiceWorker` (`web/src/pwa/registerSW.ts`)
 
-- [ ] **Step 1: Write failing tests in `web/src/__tests__/PWA.test.tsx`**
-- [ ] **Step 2: Run `pnpm --dir web test -- src/__tests__/PWA.test.tsx` to verify RED**
-- [ ] **Step 3: Implement `swTemplate.ts`, `vitePwaPlugin.ts`, `registerSW.ts` and wire `vite.config.ts` + `main.tsx`**
-- [ ] **Step 4: Run `pnpm --dir web test -- src/__tests__/PWA.test.tsx` and `pnpm --dir web build` to verify GREEN**
-- [ ] **Step 5: Commit Service Worker modules, plugin, and tests**
+- [x] **Step 1: Write failing tests in `web/src/__tests__/PWA.test.tsx`**
+- [x] **Step 2: Run `pnpm --dir web test -- src/__tests__/PWA.test.tsx` to verify RED**
+- [x] **Step 3: Implement `swTemplate.ts`, `vitePwaPlugin.ts`, `registerSW.ts` and wire `vite.config.ts` + `main.tsx`**
+- [x] **Step 4: Run `pnpm --dir web test -- src/__tests__/PWA.test.tsx` and `pnpm --dir web build` to verify GREEN**
+- [x] **Step 5: Commit Service Worker modules, plugin, and tests**
 
 ---
 
@@ -83,11 +83,11 @@
 - Produces:
   - `THEME_COLOR_LIGHT = '#F4F6FB'`, `THEME_COLOR_DARK = '#0F1117'` (`web/src/contexts/ThemeContext.tsx`)
 
-- [ ] **Step 1: Write failing dynamic `theme-color` test in `web/src/__tests__/ThemeAndShell.test.tsx`**
-- [ ] **Step 2: Run `pnpm --dir web test -- src/__tests__/ThemeAndShell.test.tsx` to verify RED**
-- [ ] **Step 3: Update `ThemeContext.tsx`, `web/index.html`, `Layout.tsx`, and `SetupLoginPage.tsx`**
-- [ ] **Step 4: Run `pnpm --dir web test` to verify GREEN**
-- [ ] **Step 5: Commit meta tags, theme-color sync, safe-area insets, and tests**
+- [x] **Step 1: Write failing dynamic `theme-color` test in `web/src/__tests__/ThemeAndShell.test.tsx`**
+- [x] **Step 2: Run `pnpm --dir web test -- src/__tests__/ThemeAndShell.test.tsx` to verify RED**
+- [x] **Step 3: Update `ThemeContext.tsx`, `web/index.html`, `Layout.tsx`, and `SetupLoginPage.tsx`**
+- [x] **Step 4: Run `pnpm --dir web test` to verify GREEN**
+- [x] **Step 5: Commit meta tags, theme-color sync, safe-area insets, and tests**
 
 ---
 
@@ -98,11 +98,11 @@
 - Test: `internal/server/server_test.go`
 - Sync: `internal/server/webdist/*`
 
-- [ ] **Step 1: Write failing `TestServerServesPWAAssetsAndHeaders` in `internal/server/server_test.go`**
-- [ ] **Step 2: Run `go test -race -count=1 ./internal/server -run TestServerServesPWAAssetsAndHeaders` to verify RED**
-- [ ] **Step 3: Implement root apple-touch-icon route, PWA asset headers, and `.webmanifest` 404 in `internal/server/server.go`, then run `make sync-web`**
-- [ ] **Step 4: Run `go test -race -count=1 ./internal/server` to verify GREEN**
-- [ ] **Step 5: Commit server changes, tests, and synced `webdist`**
+- [x] **Step 1: Write failing `TestServerServesPWAAssetsAndHeaders` in `internal/server/server_test.go`**
+- [x] **Step 2: Run `go test -race -count=1 ./internal/server -run TestServerServesPWAAssetsAndHeaders` to verify RED**
+- [x] **Step 3: Implement root apple-touch-icon route, PWA asset headers, and `.webmanifest` 404 in `internal/server/server.go`, then run `make sync-web`**
+- [x] **Step 4: Run `go test -race -count=1 ./internal/server` to verify GREEN**
+- [x] **Step 5: Commit server changes, tests, and synced `webdist`**
 
 ---
 
@@ -112,5 +112,5 @@
 - Modify: `docs/superpowers/specs/2026-12-01-pwa-support-design.md`
 - Modify: `docs/superpowers/plans/2026-12-01-pwa-support.md`
 
-- [ ] **Step 1: Run `make sync-web && make test` and verify clean `git status --short`**
-- [ ] **Step 2: Mark spec `Status: Implemented` and check off all tasks in the plan, then commit**
+- [x] **Step 1: Run `make sync-web && make test` and verify clean `git status --short`**
+- [x] **Step 2: Mark spec `Status: Implemented` and check off all tasks in the plan, then commit**

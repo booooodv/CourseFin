@@ -1,7 +1,7 @@
 # CourseFin PWA 支持设计文档
 
 - **Date:** 2026-12-01
-- **Status:** Approved
+- **Status:** Implemented
 - **Repository:** `CourseFin`
 - **Scope Size:** 中小型跨端特性（前端 PWA 清单/图标/Service Worker/主题栏与安全区适配 + Go 静态资源响应头）
 
