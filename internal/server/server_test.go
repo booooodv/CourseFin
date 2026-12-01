@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -435,5 +437,180 @@ func TestServerServesFaviconAssets(t *testing.T) {
 		if headRec.Body.Len() != 0 {
 			t.Fatalf("HEAD %s expected empty body, got %d bytes", favPath, headRec.Body.Len())
 		}
+	}
+}
+
+func TestServerServesPWAAssetsAndHeaders(t *testing.T) {
+	srv, err := server.New(config.Config{
+		Port:     "0",
+		DataDir:  t.TempDir(),
+		LogLevel: "error",
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	defer func() {
+		if err := srv.Close(); err != nil {
+			t.Fatalf("srv.Close: %v", err)
+		}
+	}()
+
+	// 1. Verify /web/ index.html includes PWA tags
+	webRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(webRec, httptest.NewRequest(http.MethodGet, "/web/", nil))
+	if webRec.Code != http.StatusOK {
+		t.Fatalf("GET /web/ status = %d, want 200", webRec.Code)
+	}
+	indexHTML := webRec.Body.String()
+	for _, needle := range []string{
+		`<link rel="manifest" href="/web/manifest.webmanifest"`,
+		`/web/icons/apple-touch-icon.png`,
+		`viewport-fit=cover`,
+	} {
+		if !strings.Contains(indexHTML, needle) {
+			t.Fatalf("GET /web/ HTML missing %q", needle)
+		}
+	}
+
+	// 2. Verify /web/manifest.webmanifest
+	manRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(manRec, httptest.NewRequest(http.MethodGet, "/web/manifest.webmanifest", nil))
+	if manRec.Code != http.StatusOK {
+		t.Fatalf("GET /web/manifest.webmanifest status = %d, want 200", manRec.Code)
+	}
+	if ct := manRec.Header().Get("Content-Type"); !strings.Contains(ct, "application/manifest+json") {
+		t.Fatalf("manifest Content-Type = %q, want application/manifest+json", ct)
+	}
+	if cc := manRec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("manifest Cache-Control = %q, want no-cache", cc)
+	}
+	var manifest struct {
+		ID       string `json:"id"`
+		StartURL string `json:"start_url"`
+		Scope    string `json:"scope"`
+		Display  string `json:"display"`
+		Icons    []struct {
+			Src     string `json:"src"`
+			Sizes   string `json:"sizes"`
+			Type    string `json:"type"`
+			Purpose string `json:"purpose"`
+		} `json:"icons"`
+	}
+	if err := json.Unmarshal(manRec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("unmarshal manifest: %v", err)
+	}
+	if manifest.ID != "/web/" || manifest.StartURL != "/web/" || manifest.Scope != "/web/" || manifest.Display != "standalone" {
+		t.Fatalf("unexpected manifest fields: %+v", manifest)
+	}
+	if len(manifest.Icons) != 3 ||
+		manifest.Icons[0].Sizes != "192x192" || manifest.Icons[0].Purpose != "any" ||
+		manifest.Icons[1].Sizes != "512x512" || manifest.Icons[1].Purpose != "any" ||
+		manifest.Icons[2].Sizes != "512x512" || manifest.Icons[2].Purpose != "maskable" {
+		t.Fatalf("unexpected manifest icons: %+v", manifest.Icons)
+	}
+
+	// 3. Verify /web/sw.js
+	swRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(swRec, httptest.NewRequest(http.MethodGet, "/web/sw.js", nil))
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("GET /web/sw.js status = %d, want 200", swRec.Code)
+	}
+	if ct := swRec.Header().Get("Content-Type"); !strings.Contains(ct, "application/javascript") {
+		t.Fatalf("sw.js Content-Type = %q, want application/javascript", ct)
+	}
+	if cc := swRec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("sw.js Cache-Control = %q, want no-cache", cc)
+	}
+	if swAllowed := swRec.Header().Get("Service-Worker-Allowed"); swAllowed != "/web/" {
+		t.Fatalf("sw.js Service-Worker-Allowed = %q, want /web/", swAllowed)
+	}
+	swBody := swRec.Body.String()
+	for _, needle := range []string{"coursefin-pwa-", "/web/offline.html", "/web/assets/"} {
+		if !strings.Contains(swBody, needle) {
+			t.Fatalf("sw.js missing %q", needle)
+		}
+	}
+
+	// 4. Verify /web/offline.html
+	offRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(offRec, httptest.NewRequest(http.MethodGet, "/web/offline.html", nil))
+	if offRec.Code != http.StatusOK {
+		t.Fatalf("GET /web/offline.html status = %d, want 200", offRec.Code)
+	}
+	if ct := offRec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("offline.html Content-Type = %q, want text/html", ct)
+	}
+	if cc := offRec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("offline.html Cache-Control = %q, want no-cache", cc)
+	}
+	if !strings.Contains(offRec.Body.String(), "无法连接到 CourseFin 服务器") {
+		t.Fatalf("offline.html missing expected heading")
+	}
+
+	// 5. Verify PNG icons (GET + HEAD and decoded dimensions)
+	iconCases := []struct {
+		path string
+		w    int
+		h    int
+	}{
+		{"/web/icons/icon-192.png", 192, 192},
+		{"/web/icons/icon-512.png", 512, 512},
+		{"/web/icons/icon-maskable-512.png", 512, 512},
+		{"/web/icons/apple-touch-icon.png", 180, 180},
+		{"/apple-touch-icon.png", 180, 180},
+		{"/apple-touch-icon-precomposed.png", 180, 180},
+	}
+	for _, tc := range iconCases {
+		getRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", tc.path, getRec.Code)
+		}
+		if ct := getRec.Header().Get("Content-Type"); !strings.Contains(ct, "image/png") {
+			t.Fatalf("GET %s Content-Type = %q, want image/png", tc.path, ct)
+		}
+		if cc := getRec.Header().Get("Cache-Control"); !strings.Contains(cc, "max-age=86400") {
+			t.Fatalf("GET %s Cache-Control = %q, want max-age=86400", tc.path, cc)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(getRec.Body.Bytes()))
+		if err != nil {
+			t.Fatalf("GET %s png.DecodeConfig: %v", tc.path, err)
+		}
+		if cfg.Width != tc.w || cfg.Height != tc.h {
+			t.Fatalf("GET %s dimensions = %dx%d, want %dx%d", tc.path, cfg.Width, cfg.Height, tc.w, tc.h)
+		}
+
+		headRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(headRec, httptest.NewRequest(http.MethodHead, tc.path, nil))
+		if headRec.Code != http.StatusOK {
+			t.Fatalf("HEAD %s status = %d, want 200", tc.path, headRec.Code)
+		}
+		if ct := headRec.Header().Get("Content-Type"); !strings.Contains(ct, "image/png") {
+			t.Fatalf("HEAD %s Content-Type = %q, want image/png", tc.path, ct)
+		}
+		if headRec.Body.Len() != 0 {
+			t.Fatalf("HEAD %s expected empty body, got %d bytes", tc.path, headRec.Body.Len())
+		}
+	}
+
+	// 6. Verify hashed /web/assets/* serves with immutable Cache-Control
+	assetPath := regexp.MustCompile(`/web/assets/[^"']+`).FindString(indexHTML)
+	if assetPath == "" {
+		t.Fatalf("failed to locate hashed asset path in /web/ index.html")
+	}
+	assetRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(assetRec, httptest.NewRequest(http.MethodGet, assetPath, nil))
+	if assetRec.Code != http.StatusOK {
+		t.Fatalf("GET %s status = %d, want 200", assetPath, assetRec.Code)
+	}
+	if cc := assetRec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Fatalf("GET %s Cache-Control = %q, want immutable", assetPath, cc)
+	}
+
+	// 7. Verify missing .webmanifest returns 404 (not SPA index.html)
+	missingManRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(missingManRec, httptest.NewRequest(http.MethodGet, "/web/nonexistent.webmanifest", nil))
+	if missingManRec.Code != http.StatusNotFound {
+		t.Fatalf("GET /web/nonexistent.webmanifest status = %d, want 404", missingManRec.Code)
 	}
 }

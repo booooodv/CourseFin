@@ -278,6 +278,11 @@ func buildTopHandler(apiHandler, jfHandler http.Handler, webSubFS fs.FS, version
 			return
 		}
 
+		if (reqPath == "/apple-touch-icon.png" || reqPath == "/apple-touch-icon-precomposed.png") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			serveAppleTouchIcon(w, r, webSubFS)
+			return
+		}
+
 		if reqPath == "/web" {
 			http.Redirect(w, r, "/web/", http.StatusFound)
 			return
@@ -309,6 +314,21 @@ func serveWebSPA(w http.ResponseWriter, r *http.Request, webSubFS fs.FS, fileSer
 	}
 
 	if info, err := fs.Stat(webSubFS, cleaned); err == nil && !info.IsDir() {
+		switch {
+		case cleaned == "sw.js":
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Service-Worker-Allowed", "/web/")
+		case cleaned == "manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+		case cleaned == "offline.html":
+			w.Header().Set("Cache-Control", "no-cache")
+		case strings.HasPrefix(cleaned, "assets/"):
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		case strings.HasPrefix(cleaned, "icons/"):
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		}
 		r2 := r.Clone(r.Context())
 		u := *r.URL
 		u.Path = "/" + cleaned
@@ -347,13 +367,24 @@ func serveFaviconSVG(w http.ResponseWriter, r *http.Request, webSubFS fs.FS) {
 	http.ServeContent(w, r, "favicon.svg", time.Time{}, bytes.NewReader(raw))
 }
 
+func serveAppleTouchIcon(w http.ResponseWriter, r *http.Request, webSubFS fs.FS) {
+	raw, err := fs.ReadFile(webSubFS, "icons/apple-touch-icon.png")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeContent(w, r, "apple-touch-icon.png", time.Time{}, bytes.NewReader(raw))
+}
+
 func isMissingStaticAsset(cleaned string) bool {
 	if strings.HasPrefix(cleaned, "assets/") {
 		return true
 	}
 	ext := strings.ToLower(path.Ext(cleaned))
 	switch ext {
-	case ".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".json":
+	case ".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".json", ".webmanifest":
 		return true
 	default:
 		return false
