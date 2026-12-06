@@ -2,11 +2,11 @@
 'use strict';
 
 var CACHE_PREFIX = "coursefin-pwa-";
-var CACHE_NAME = "coursefin-pwa-fe1c9647a922f533";
+var CACHE_NAME = "coursefin-pwa-c16770389c17f4b4";
 var OFFLINE_URL = '/web/offline.html';
 var PRECACHE_URLS = [
-  "/web/assets/index-DydXILNE.css",
-  "/web/assets/index-rS7MdsG9.js",
+  "/web/assets/index-CrXyy5hn.css",
+  "/web/assets/index-Dkcv9L6q.js",
   "/web/favicon.svg",
   "/web/icons/apple-touch-icon.png",
   "/web/icons/icon-192.png",

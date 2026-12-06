@@ -458,10 +458,35 @@ export const api = {
   listSources(): Promise<{ sources: StorageSource[] }> {
     return request<{ sources: StorageSource[] }>('/api/v1/sources');
   },
-  createSource(name: string, driver: string, rootPath: string): Promise<StorageSource> {
+  createSource(
+    name: string,
+    driver: string,
+    rootPath: string,
+    config: Record<string, unknown> = {},
+  ): Promise<StorageSource> {
     return request<StorageSource>('/api/v1/sources', {
       method: 'POST',
-      body: JSON.stringify({ name, driver, root_path: rootPath }),
+      body: JSON.stringify({ name, driver, root_path: rootPath, config }),
+    });
+  },
+  browseRemoteDirs(
+    driver: string,
+    path: string,
+    config: Record<string, unknown> = {},
+  ): Promise<import('../types/coursefin').RemoteBrowseResponse> {
+    return request<import('../types/coursefin').RemoteBrowseResponse>('/api/v1/sources/browse', {
+      method: 'POST',
+      body: JSON.stringify({ driver, path, config }),
+    });
+  },
+  testSource(
+    driver: string,
+    rootPath: string,
+    config: Record<string, unknown> = {},
+  ): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>('/api/v1/sources/test', {
+      method: 'POST',
+      body: JSON.stringify({ driver, root_path: rootPath, config }),
     });
   },
   deleteSource(id: string): Promise<{ ok: boolean }> {

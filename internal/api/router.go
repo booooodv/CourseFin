@@ -136,6 +136,8 @@ func NewHandler(deps Deps) http.Handler {
 			pr.Get("/fs/dirs", h.handleBrowseFSDirs)
 			pr.Get("/sources", h.handleListSources)
 			pr.Post("/sources", h.handleCreateSource)
+			pr.Post("/sources/test", h.handleTestSource)
+			pr.Post("/sources/browse", h.handleBrowseRemoteDirs)
 			pr.Delete("/sources/{id}", h.handleDeleteSource)
 			pr.Post("/sources/{id}/scan", h.handleScanSource)
 			pr.Get("/sources/{id}/scan/status", h.handleScanStatus)

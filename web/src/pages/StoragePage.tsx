@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import DirectoryPickerModal from '../components/DirectoryPickerModal';
+import RemoteDirectoryPickerModal from '../components/RemoteDirectoryPickerModal';
 import ImportCourseModal from '../components/ImportCourseModal';
 import { useToast } from '../components/Toast';
 import Tooltip from '../components/Tooltip';
@@ -67,9 +68,17 @@ export default function StoragePage() {
   // Add source form
   const [showAddForm, setShowAddForm] = useState(false);
   const [showDirPicker, setShowDirPicker] = useState(false);
+  const [showRemoteDirPicker, setShowRemoteDirPicker] = useState(false);
   const [sourceName, setSourceName] = useState('');
+  const [sourceDriver, setSourceDriver] = useState<'local' | 'webdav'>('local');
   const [sourceRootPath, setSourceRootPath] = useState('');
+  const [webdavUrl, setWebdavUrl] = useState('');
+  const [webdavUsername, setWebdavUsername] = useState('');
+  const [webdavPassword, setWebdavPassword] = useState('');
+  const [webdavTLS, setWebdavTLS] = useState(false);
+  const [testingSource, setTestingSource] = useState(false);
   const [creatingSource, setCreatingSource] = useState(false);
+  const remotePickerConfig = useMemo(() => ({ url: webdavUrl.trim(), username: webdavUsername.trim(), password: webdavPassword, tls_skip_verify: webdavTLS }), [webdavUrl, webdavUsername, webdavPassword, webdavTLS]);
 
   // Active source browsing
   const [selectedSourceId, setSelectedSourceId] = useState<string>('');
@@ -290,16 +299,33 @@ export default function StoragePage() {
     e.preventDefault();
     if (creatingSource) return;
     if (!sourceName.trim() || !sourceRootPath.trim()) {
-      setError('请填写存储源名称和本地目录路径');
+      setError(sourceDriver === 'local' ? '请填写存储源名称和本地目录路径' : '请填写存储源名称和远程根目录');
+      return;
+    }
+    if (sourceDriver === 'webdav' && !webdavUrl.trim()) {
+      setError('请填写 WebDAV 地址');
       return;
     }
     setCreatingSource(true);
     setError(null);
     try {
-      const created = await api.createSource(sourceName.trim(), 'local', sourceRootPath.trim());
+      const config = sourceDriver === 'webdav'
+        ? {
+            url: webdavUrl.trim(),
+            username: webdavUsername.trim(),
+            password: webdavPassword,
+            tls_skip_verify: webdavTLS,
+          }
+        : {};
+      const created = await api.createSource(sourceName.trim(), sourceDriver, sourceRootPath.trim(), config);
       setSources((prev) => [...prev, created]);
       setSourceName('');
+      setSourceDriver('local');
       setSourceRootPath('');
+      setWebdavUrl('');
+      setWebdavUsername('');
+      setWebdavPassword('');
+      setWebdavTLS(false);
       setShowAddForm(false);
       setSelectedSourceId(created.id);
       setCurrentPrefix('');
@@ -311,6 +337,26 @@ export default function StoragePage() {
       toast.error(msg);
     } finally {
       setCreatingSource(false);
+    }
+  }
+
+  async function handleTestSource() {
+    if (sourceDriver !== 'webdav' || testingSource) return;
+    setTestingSource(true);
+    try {
+      await api.testSource('webdav', sourceRootPath.trim(), {
+        url: webdavUrl.trim(),
+        username: webdavUsername.trim(),
+        password: webdavPassword,
+        tls_skip_verify: webdavTLS,
+      });
+      toast.success('WebDAV 连接测试成功');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WebDAV 连接测试失败';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setTestingSource(false);
     }
   }
 
@@ -562,8 +608,15 @@ export default function StoragePage() {
           onSubmit={handleCreateSource}
           className="rounded-3xl bg-card border border-subtle shadow-card p-6 space-y-4"
         >
-          <h2 className="text-sm font-semibold text-ink-primary">添加本地目录存储源</h2>
+          <h2 className="text-sm font-semibold text-ink-primary">添加存储源</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label htmlFor="source-driver-input" className="block text-xs font-medium text-ink-secondary">存储类型</label>
+              <select id="source-driver-input" value={sourceDriver} onChange={(e) => setSourceDriver(e.target.value as 'local' | 'webdav')} className={FIELD_INPUT_CLASS}>
+                <option value="local">本地目录</option>
+                <option value="webdav">WebDAV / OpenList</option>
+              </select>
+            </div>
             <div className="space-y-1.5">
               <label htmlFor="source-name-input" className="block text-xs font-medium text-ink-secondary">
                 存储源名称
@@ -580,7 +633,7 @@ export default function StoragePage() {
             </div>
             <div className="space-y-1.5">
               <label htmlFor="source-path-input" className="block text-xs font-medium text-ink-secondary">
-                本地目录绝对路径
+                {sourceDriver === 'local' ? '本地目录绝对路径' : 'OpenList 远程根目录'}
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -588,24 +641,52 @@ export default function StoragePage() {
                   type="text"
                   value={sourceRootPath}
                   onChange={(e) => setSourceRootPath(e.target.value)}
-                  placeholder="/Users/name/Courses"
+                  placeholder={sourceDriver === 'local' ? '/Users/name/Courses' : '/课程'}
                   className={`flex-1 min-w-0 ${FIELD_INPUT_CLASS}`}
                   required
                 />
-                <Tooltip content="浏览服务器上的本地目录并选择绝对路径">
-                  <button
-                    type="button"
-                    onClick={() => setShowDirPicker(true)}
-                    className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-default bg-subtle px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-muted hover:text-ink-primary transition-colors cursor-pointer"
-                  >
-                    <FolderOpen className="h-4 w-4 text-accent-ink" />
-                    <span>浏览目录</span>
-                  </button>
-                </Tooltip>
+                {sourceDriver === 'local' ? (
+                  <Tooltip content="浏览服务器上的本地目录并选择绝对路径">
+                    <button
+                      type="button"
+                      onClick={() => setShowDirPicker(true)}
+                      className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-default bg-subtle px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-muted hover:text-ink-primary transition-colors cursor-pointer"
+                    >
+                      <FolderOpen className="h-4 w-4 text-accent-ink" />
+                      <span>浏览目录</span>
+                    </button>
+                  </Tooltip>
+                ) : (
+                  <button type="button" onClick={() => setShowRemoteDirPicker(true)} className="shrink-0 rounded-xl border border-default bg-subtle px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-muted">浏览目录</button>
+                )}
               </div>
             </div>
+            {sourceDriver === 'webdav' && (
+              <>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <label htmlFor="webdav-url-input" className="block text-xs font-medium text-ink-secondary">WebDAV 地址</label>
+                  <input id="webdav-url-input" type="url" value={webdavUrl} onChange={(e) => setWebdavUrl(e.target.value)} placeholder="http://openlist:5244/dav" className={FIELD_INPUT_CLASS} required />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="webdav-user-input" className="block text-xs font-medium text-ink-secondary">WebDAV 用户名</label>
+                  <input id="webdav-user-input" type="text" value={webdavUsername} onChange={(e) => setWebdavUsername(e.target.value)} className={FIELD_INPUT_CLASS} />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="webdav-password-input" className="block text-xs font-medium text-ink-secondary">WebDAV 密码</label>
+                  <input id="webdav-password-input" type="password" value={webdavPassword} onChange={(e) => setWebdavPassword(e.target.value)} className={FIELD_INPUT_CLASS} />
+                </div>
+                <label className="flex items-center gap-2 text-xs text-ink-secondary sm:col-span-2">
+                  <input type="checkbox" checked={webdavTLS} onChange={(e) => setWebdavTLS(e.target.checked)} /> 跳过 TLS 证书校验（仅建议内网自签名证书）
+                </label>
+              </>
+            )}
           </div>
           <div className="flex justify-end gap-2">
+            {sourceDriver === 'webdav' && (
+              <button type="button" onClick={handleTestSource} disabled={testingSource || creatingSource} className="rounded-xl border border-default bg-card px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-subtle disabled:opacity-50">
+                {testingSource ? '测试中...' : '测试连接'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
@@ -1130,6 +1211,14 @@ export default function StoragePage() {
         initialPath={sourceRootPath}
         onClose={() => setShowDirPicker(false)}
         onSelect={handleDirectorySelected}
+      />
+      <RemoteDirectoryPickerModal
+        isOpen={showRemoteDirPicker}
+        driver="webdav"
+        config={remotePickerConfig}
+        initialPath={sourceRootPath || '/'}
+        onClose={() => setShowRemoteDirPicker(false)}
+        onSelect={setSourceRootPath}
       />
 
       {/* Import Course Modal */}

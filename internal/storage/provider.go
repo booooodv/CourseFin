@@ -65,6 +65,9 @@ func NewRegistry() *Registry {
 	r.Register("local", func(rootPath, configJSON string) (StorageProvider, error) {
 		return NewLocalFS(rootPath)
 	})
+	r.Register("webdav", func(rootPath, configJSON string) (StorageProvider, error) {
+		return NewWebDAV(rootPath, configJSON)
+	})
 	return r
 }
 

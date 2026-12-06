@@ -239,21 +239,21 @@ type BindSubtitleInput struct {
 }
 
 type MediaFile struct {
-	ID            string `json:"id"`
-	SourceID      string `json:"source_id"`
-	RelativePath  string `json:"relative_path"`
-	FileName      string `json:"file_name"`
-	FileSize      int64  `json:"file_size"`
-	ModTime       string `json:"mod_time"`
-	Status        string `json:"status"`
-	DurationMs    int64  `json:"duration_ms"`
-	Container     string `json:"container"`
-	VideoCodec    string `json:"video_codec"`
-	AudioCodec    string `json:"audio_codec"`
-	Width         int    `json:"width"`
-	Height        int    `json:"height"`
-	Bitrate       int64  `json:"bitrate"`
-	StreamsJSON   string `json:"-"`
+	ID            string      `json:"id"`
+	SourceID      string      `json:"source_id"`
+	RelativePath  string      `json:"relative_path"`
+	FileName      string      `json:"file_name"`
+	FileSize      int64       `json:"file_size"`
+	ModTime       string      `json:"mod_time"`
+	Status        string      `json:"status"`
+	DurationMs    int64       `json:"duration_ms"`
+	Container     string      `json:"container"`
+	VideoCodec    string      `json:"video_codec"`
+	AudioCodec    string      `json:"audio_codec"`
+	Width         int         `json:"width"`
+	Height        int         `json:"height"`
+	Bitrate       int64       `json:"bitrate"`
+	StreamsJSON   string      `json:"-"`
 	ThumbnailPath string      `json:"thumbnail_path"`
 	ProbedAt      string      `json:"probed_at,omitempty"`
 	Assigned      bool        `json:"assigned"`
@@ -1576,18 +1576,39 @@ func (s *Service) GetSource(ctx context.Context, sourceID string) (*StorageSourc
 	return &src, nil
 }
 
+func (s *Service) StorageProvider(driver, rootPath, configJSON string) (storage.StorageProvider, error) {
+	return s.registry.ProviderFor(driver, rootPath, configJSON)
+}
+
+func (s *Service) TestSource(ctx context.Context, driver, rootPath, configJSON string) error {
+	provider, err := s.registry.ProviderFor(driver, rootPath, configJSON)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	_, err = provider.Walk(ctx, "")
+	return err
+}
+
 func (s *Service) CreateSource(ctx context.Context, name, driver, rootPath string) (*StorageSource, error) {
+	return s.CreateSourceWithConfig(ctx, name, driver, rootPath, "{}")
+}
+
+func (s *Service) CreateSourceWithConfig(ctx context.Context, name, driver, rootPath, configJSON string) (*StorageSource, error) {
 	name = strings.TrimSpace(name)
 	driver = strings.ToLower(strings.TrimSpace(driver))
 	rootPath = strings.TrimSpace(rootPath)
+	configJSON = strings.TrimSpace(configJSON)
 	if driver == "" {
 		driver = "local"
+	}
+	if configJSON == "" {
+		configJSON = "{}"
 	}
 	if name == "" || rootPath == "" {
 		return nil, fmt.Errorf("%w: name and root_path are required", ErrInvalidInput)
 	}
 
-	if _, err := s.registry.ProviderFor(driver, rootPath, "{}"); err != nil {
+	if _, err := s.registry.ProviderFor(driver, rootPath, configJSON); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 
@@ -1597,7 +1618,7 @@ func (s *Service) CreateSource(ctx context.Context, name, driver, rootPath strin
 		Name:       name,
 		Driver:     driver,
 		RootPath:   rootPath,
-		ConfigJSON: "{}",
+		ConfigJSON: configJSON,
 		Enabled:    true,
 		CreatedAt:  now,
 		UpdatedAt:  now,

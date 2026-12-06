@@ -1,6 +1,6 @@
 # CourseFin
 
-![Version](https://img.shields.io/badge/version-v1.8.0-indigo)
+![Version](https://img.shields.io/badge/version-v1.9.0-indigo)
 ![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)
 ![React](https://img.shields.io/badge/Web-React%2019%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
 ![Docker](https://img.shields.io/badge/Docker-Single%20Container-2496ED?logo=docker&logoColor=white)
@@ -92,6 +92,17 @@ docker compose up -d --build
 ```
 
 将课程目录放到 `./media`（或修改 [docker-compose.yml](docker-compose.yml) 挂载你自己的 NAS / 本地课程路径，建议始终保持 `:ro` 只读挂载）。
+
+### 接入百度/阿里/夸克/115 网盘（OpenList）
+
+CourseFin 通过标准 WebDAV 接入独立运行的 [OpenList](https://github.com/OpenListTeam/OpenList)，不直接保存或管理四家网盘的登录授权。建议将 OpenList 作为单独容器部署，并在 OpenList 中挂载百度网盘、阿里云盘、夸克网盘或 115 后，在 CourseFin「存储与导入」中选择 **WebDAV / OpenList**：
+
+- WebDAV 地址填写 OpenList 的 WebDAV endpoint，例如 `http://openlist:5244/dav`；
+- 填写用户名和密码后可点击「浏览目录」，直接从远程 WebDAV 选择根目录，也可以手动填写，例如 `/课程`；
+- 先点击「测试连接」，确认认证和目录访问正常后再保存；
+- 推荐为 OpenList 创建只读账号或只暴露课程目录，CourseFin 第一版不会上传、删除或移动远程文件；
+- 首次扫描远程视频会下载到 `COURSEFIN_DATA_DIR` 下的临时缓存，用于 ffprobe、缩略图和转码，因此需要预留磁盘、时间和网盘流量；
+- OpenList 与 CourseFin 是独立服务，OpenList 的 AGPL 代码不编译进 CourseFin。请分别遵守两边的许可证和部署安全要求。
 
 ### 方式二：本地源码编译运行
 

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -28,16 +30,16 @@ var (
 
 // ScanReport summarizes the outcome of a single source scan.
 type ScanReport struct {
-	SourceID       string    `json:"source_id"`
-	StartedAt      time.Time `json:"started_at"`
-	FinishedAt     time.Time `json:"finished_at"`
-	TotalVideos    int       `json:"total_videos"`
-	AddedVideos    int       `json:"added_videos"`
-	UpdatedVideos  int       `json:"updated_videos"`
-	SkippedVideos  int       `json:"skipped_videos"`
-	MissingVideos  int       `json:"missing_videos"`
-	RestoredVideos int       `json:"restored_videos"`
-	ProbedVideos     int       `json:"probed_videos"`
+	SourceID               string    `json:"source_id"`
+	StartedAt              time.Time `json:"started_at"`
+	FinishedAt             time.Time `json:"finished_at"`
+	TotalVideos            int       `json:"total_videos"`
+	AddedVideos            int       `json:"added_videos"`
+	UpdatedVideos          int       `json:"updated_videos"`
+	SkippedVideos          int       `json:"skipped_videos"`
+	MissingVideos          int       `json:"missing_videos"`
+	RestoredVideos         int       `json:"restored_videos"`
+	ProbedVideos           int       `json:"probed_videos"`
 	TotalSubtitles         int       `json:"total_subtitles"`
 	MatchedSubtitles       int       `json:"matched_subtitles"`
 	EmbeddedSubtitles      int       `json:"embedded_subtitles"`
@@ -62,6 +64,7 @@ type Service struct {
 	registry *storage.Registry
 	prober   Prober
 	workers  int
+	cache    *storage.RemoteCache
 
 	mu      sync.Mutex
 	wg      sync.WaitGroup
@@ -80,6 +83,7 @@ func NewService(db *sql.DB, dataDir string, registry *storage.Registry, prober P
 		registry: registry,
 		prober:   prober,
 		workers:  defaultProbeWorkers,
+		cache:    storage.NewRemoteCache(dataDir),
 		running:  make(map[string]bool),
 		states:   make(map[string]ScanState),
 	}
@@ -493,7 +497,31 @@ func (s *Service) processProbeJob(ctx context.Context, src *sourceRecord, provid
 			return res
 		}
 	} else {
-		absPath = filepath.Join(src.rootPath, filepath.FromSlash(job.entry.RelPath))
+		if s.cache == nil {
+			res.errMsg = fmt.Sprintf("remote cache is not configured for %s", job.entry.RelPath)
+			return res
+		}
+		absPath, err = s.cache.Materialize(ctx, src.id, job.entry.RelPath, job.entry.Size, job.entry.ModTime, func(downloadCtx context.Context, dst string) error {
+			remote, openErr := provider.Open(downloadCtx, job.entry.RelPath)
+			if openErr != nil {
+				return openErr
+			}
+			defer remote.Close()
+			out, createErr := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0o600)
+			if createErr != nil {
+				return createErr
+			}
+			_, copyErr := io.Copy(out, remote)
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			return closeErr
+		})
+		if err != nil {
+			res.errMsg = fmt.Sprintf("cache %s: %v", job.entry.RelPath, err)
+			return res
+		}
 	}
 
 	probeRes, err := s.prober.Probe(ctx, absPath)
@@ -634,9 +662,9 @@ func (s *Service) persistScanResults(
 }
 
 type videoSubtitleIndex struct {
-	byDir          map[string][]string
-	dirsByParent   map[string][]string
-	videoIDByRel   map[string]string
+	byDir        map[string][]string
+	dirsByParent map[string][]string
+	videoIDByRel map[string]string
 }
 
 func buildVideoSubtitleIndex(videoRels []string, videoIDByRel map[string]string) *videoSubtitleIndex {
