@@ -191,6 +191,7 @@ func NewHandler(deps Deps) http.Handler {
 			pr.Post("/lessons/{id}/played", h.handleSetPlayed)
 			pr.Get("/tags", h.handleListTags)
 			pr.Get("/home", h.handleHome)
+			pr.Post("/courses/{id}/dismiss-resume", h.handleDismissHomeResume)
 
 			// Settings & AI
 			pr.Get("/settings", h.handleGetSettings)

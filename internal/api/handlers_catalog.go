@@ -824,10 +824,18 @@ func (h *handler) handleListTags(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tags": tags})
 }
 
+func (h *handler) handleDismissHomeResume(w http.ResponseWriter, r *http.Request) {
+	if err := h.cat.DismissHomeResume(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeCatalogError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *handler) handleHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	resume, err := h.cat.GetResumeLessons(ctx, 20)
+	resume, err := h.cat.GetHomeResumeLessons(ctx, 20)
 	if err != nil {
 		writeCatalogError(w, err)
 		return

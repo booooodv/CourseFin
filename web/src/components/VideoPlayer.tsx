@@ -63,6 +63,20 @@ function savePlaybackRate(rate: number): void {
   }
 }
 
+function syncPlaybackRateControl(control: HTMLSelectElement, rate: number): void {
+  const value = String(rate);
+  const extraOption = control.querySelector<HTMLOptionElement>('option:disabled');
+  if (extraOption?.value !== value) {
+    extraOption?.remove();
+    if (!PLAYBACK_RATES.some((preset) => preset === rate)) {
+      const option = new Option(`${Number(rate.toFixed(3))}×`, value);
+      option.disabled = true;
+      control.add(option, 0);
+    }
+  }
+  control.value = value;
+}
+
 function readSavedSubtitlePref(): string | null {
   try {
     return localStorage.getItem(SUBTITLE_PREF_STORAGE_KEY);
@@ -579,7 +593,21 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
     const progressSnapshot = playback.progress;
     const durationMsSnapshot = playback.duration_ms;
 
-    const controls: NonNullable<ArtOption['controls']> = [];
+    const playbackRateControl = document.createElement('select');
+    playbackRateControl.setAttribute('aria-label', '播放倍速');
+    for (const rate of PLAYBACK_RATES) {
+      playbackRateControl.add(new Option(`${rate}×`, String(rate)));
+    }
+    syncPlaybackRateControl(playbackRateControl, savedRate);
+
+    const controls: NonNullable<ArtOption['controls']> = [
+      {
+        name: 'coursefin-playback-rate',
+        position: 'right',
+        index: 10,
+        html: playbackRateControl,
+      },
+    ];
     const settings: Setting[] = [];
 
     if (currentSubtitles.length > 0) {
@@ -665,6 +693,7 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
 
     const handleLoadedMetadata = () => {
       video.playbackRate = readSavedPlaybackRate();
+      syncPlaybackRateControl(playbackRateControl, video.playbackRate);
       const pendingSeek = pendingSeekRef.current;
       if (pendingSeek) {
         pendingSeekRef.current = null;
@@ -736,10 +765,19 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
 
     const handleRateChange = () => {
       const nextRate = video.playbackRate;
+      syncPlaybackRateControl(playbackRateControl, nextRate);
       if (Number.isFinite(nextRate) && nextRate >= 0.5 && nextRate <= 4.0) {
         savePlaybackRate(nextRate);
       }
     };
+
+    const handlePlaybackRateSelection = () => {
+      art.playbackRate = Number(playbackRateControl.value);
+      handleRateChange();
+    };
+
+    // Artplayer's document shortcuts handle the same keys as a native select.
+    const handlePlaybackRateKeyDown = (event: KeyboardEvent) => event.stopPropagation();
 
     const handleError = () => {
       if (
@@ -764,6 +802,8 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
     video.addEventListener('ended', handleEnded);
     video.addEventListener('ratechange', handleRateChange);
     video.addEventListener('error', handleError);
+    playbackRateControl.addEventListener('change', handlePlaybackRateSelection);
+    playbackRateControl.addEventListener('keydown', handlePlaybackRateKeyDown);
 
     let observer: MutationObserver | null = null;
     if (typeof MutationObserver !== 'undefined') {
@@ -789,6 +829,8 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
       video.removeEventListener('ended', handleEnded);
       video.removeEventListener('ratechange', handleRateChange);
       video.removeEventListener('error', handleError);
+      playbackRateControl.removeEventListener('change', handlePlaybackRateSelection);
+      playbackRateControl.removeEventListener('keydown', handlePlaybackRateKeyDown);
 
       if (hlsInstance) {
         hlsInstance.destroy();
@@ -1034,7 +1076,7 @@ const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function Vid
       className="overflow-hidden rounded-3xl border border-subtle bg-card shadow-card"
     >
       <div className="relative aspect-video w-full bg-black">
-        <div ref={artMountRef} className="h-full w-full" />
+        <div ref={artMountRef} className="coursefin-player h-full w-full" />
 
         {playerError && (
           <div className="absolute inset-x-4 bottom-16 z-20 rounded-2xl border border-status-danger/40 bg-card/95 px-4 py-2.5 text-xs text-status-danger-ink flex items-center gap-2 backdrop-blur shadow-float">

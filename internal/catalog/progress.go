@@ -175,6 +175,7 @@ func upsertProgressWith(ctx context.Context, execer progressExecer, lessonID str
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(lesson_id) DO UPDATE SET
 			position_ticks = excluded.position_ticks,
+			home_dismissed = 0,
 			played         = excluded.played,
 			play_count     = excluded.play_count,
 			last_played_at = COALESCE(excluded.last_played_at, playback_progress.last_played_at),
@@ -213,14 +214,51 @@ func scanLessonWithContext(rows *sql.Rows) (LessonWithContext, error) {
 	return item, err
 }
 
+// DismissHomeResume hides every existing position for this course. A later
+// progress report makes only the newly watched lesson eligible again.
+func (s *Service) DismissHomeResume(ctx context.Context, courseID string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE playback_progress SET home_dismissed = 1
+		WHERE lesson_id IN (SELECT id FROM lessons WHERE course_id = ?)
+		  AND position_ticks > 0 AND played = 0`, normalizeOrRaw(courseID))
+	if err != nil {
+		return fmt.Errorf("dismiss home resume: %w", err)
+	}
+	return nil
+}
+
+// nowUTC uses RFC3339Nano. Strip the UTC suffix so that timestamps with
+// fewer fractional digits sort before their more precise, later counterparts.
+const resumeOrder = `RTRIM(COALESCE(pp.last_played_at, pp.updated_at), 'Z') DESC,
+                     RTRIM(pp.updated_at, 'Z') DESC, l.id`
+
+// GetHomeResumeLessons ranks before limiting so a course cannot occupy multiple slots.
+func (s *Service) GetHomeResumeLessons(ctx context.Context, limit int) ([]LessonWithContext, error) {
+	return s.queryResumeLessons(ctx, `
+		WITH ranked AS (
+			SELECT l.id, ROW_NUMBER() OVER (
+				PARTITION BY l.course_id
+				ORDER BY `+resumeOrder+`
+			) AS rank
+			FROM playback_progress pp
+			JOIN lessons l ON l.id = pp.lesson_id
+			WHERE pp.position_ticks > 0 AND pp.played = 0 AND pp.home_dismissed = 0
+		)`+lessonWithContextSelect+`
+		JOIN ranked ON ranked.id = l.id AND ranked.rank = 1`, limit)
+}
+
 func (s *Service) GetResumeLessons(ctx context.Context, limit int) ([]LessonWithContext, error) {
+	return s.queryResumeLessons(ctx, lessonWithContextSelect+`
+		WHERE pp.position_ticks > 0 AND pp.played = 0`, limit)
+}
+
+func (s *Service) queryResumeLessons(ctx context.Context, query string, limit int) ([]LessonWithContext, error) {
 	if limit <= 0 {
 		limit = defaultQueryLimit
 	}
 
-	rows, err := s.db.QueryContext(ctx, lessonWithContextSelect+`
-		WHERE pp.position_ticks > 0 AND pp.played = 0
-		ORDER BY COALESCE(pp.last_played_at, pp.updated_at) DESC, pp.updated_at DESC
+	rows, err := s.db.QueryContext(ctx, query+`
+		ORDER BY `+resumeOrder+`
 		LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("get resume lessons: %w", err)

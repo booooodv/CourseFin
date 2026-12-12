@@ -1,6 +1,6 @@
 GO ?= go
 PNPM ?= pnpm
-VERSION ?= 1.9.0
+VERSION ?= 1.9.1
 
 .PHONY: build-web sync-web build test docker-build
 

@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ImportCourseModal from '../components/ImportCourseModal';
 import { detectBrowserVideoCodecs } from '../utils/mediaCapabilities';
-import type { Library } from '../types/coursefin';
+import type { ImportPreview, Library } from '../types/coursefin';
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -24,6 +24,29 @@ const LIBRARIES: Library[] = [
     updated_at: '2026-11-20T00:00:00Z',
   },
 ];
+
+const DEMO_PREVIEW: ImportPreview = {
+  source_id: 'src1',
+  dir_rel_path: 'Demo',
+  course_title: 'Demo',
+  total_files: 1,
+  chapters: [
+    {
+      title: '正片',
+      sort_order: 1,
+      lessons: [
+        {
+          media_file_id: 'mf1',
+          relative_path: 'Demo/01.mp4',
+          file_name: '01.mp4',
+          title: '01',
+          duration_ms: 60000,
+          sort_order: 1,
+        },
+      ],
+    },
+  ],
+};
 
 describe('detectBrowserVideoCodecs', () => {
   afterEach(() => {
@@ -190,34 +213,77 @@ describe('ImportCourseModal AI organize', () => {
     expect(container.innerHTML).not.toMatch(/\b(slate|indigo|rose|emerald)-/);
   });
 
+  it.each(['关闭 AI 整理预览', '取消', 'Escape'])(
+    'dismisses a pending AI preview with %s and leaves the import draft editable',
+    async (action) => {
+      let finishOldRequest!: (response: Response) => void;
+      const oldRequest = new Promise<Response>((resolve) => { finishOldRequest = resolve; });
+      const newRequest = new Promise<Response>(() => {});
+      const proposalSignals: (AbortSignal | null | undefined)[] = [];
+
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (input === '/api/v1/import/preview') return jsonResponse(DEMO_PREVIEW);
+        if (input === '/api/v1/import/ai/organize') {
+          proposalSignals.push(init?.signal);
+          return proposalSignals.length === 1 ? oldRequest : newRequest;
+        }
+        return jsonResponse({}, 404);
+      }));
+
+      const onClose = vi.fn();
+      const { unmount } = render(
+        <MemoryRouter>
+          <ImportCourseModal
+            isOpen
+            sourceId="src1"
+            dirRelPath="Demo"
+            libraries={LIBRARIES}
+            onClose={onClose}
+            onImported={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+      const title = await screen.findByLabelText('课程标题');
+      const user = userEvent.setup();
+      await user.clear(title);
+      await user.type(title, '手动修改的标题');
+      const organize = screen.getByRole('button', { name: 'AI 智能整理' });
+      await user.click(organize);
+
+      const dialogName = { name: 'AI 智能整理预览（导入前）' };
+      const initialDialog = screen.getByRole('dialog', dialogName);
+      expect(within(initialDialog).getByText(/正在分析目录结构/)).toBeInTheDocument();
+      if (action === 'Escape') {
+        await user.keyboard('{Escape}');
+      } else {
+        await user.click(within(initialDialog).getByRole('button', { name: action }));
+      }
+
+      expect(screen.queryByRole('dialog', dialogName)).not.toBeInTheDocument();
+      expect(proposalSignals[0]?.aborted).toBe(true);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(title).toHaveValue('手动修改的标题');
+      expect(screen.getByRole('button', { name: '确认导入' })).toBeEnabled();
+
+      await user.click(organize);
+      await act(async () => finishOldRequest(jsonResponse({ error: '旧请求的模型错误' }, 400)));
+
+      expect(proposalSignals[1]?.aborted).toBe(false);
+      expect(within(screen.getByRole('dialog', dialogName)).getByText(/正在分析目录结构/)).toBeInTheDocument();
+      expect(screen.queryByText('旧请求的模型错误')).not.toBeInTheDocument();
+
+      unmount();
+      expect(proposalSignals[1]?.aborted).toBe(true);
+    },
+  );
+
   it('shows settings link and retry button when AI provider is not configured and closes only AI overlay on Escape', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input.toString();
         if (url === '/api/v1/import/preview' && init?.method === 'POST') {
-          return jsonResponse({
-            source_id: 'src1',
-            dir_rel_path: 'Demo',
-            course_title: 'Demo',
-            total_files: 1,
-            chapters: [
-              {
-                title: '正片',
-                sort_order: 1,
-                lessons: [
-                  {
-                    media_file_id: 'mf1',
-                    relative_path: 'Demo/01.mp4',
-                    file_name: '01.mp4',
-                    title: '01',
-                    duration_ms: 60000,
-                    sort_order: 1,
-                  },
-                ],
-              },
-            ],
-          });
+          return jsonResponse(DEMO_PREVIEW);
         }
         if (url === '/api/v1/import/ai/organize' && init?.method === 'POST') {
           return jsonResponse({ error: 'AI provider is not configured' }, 400);

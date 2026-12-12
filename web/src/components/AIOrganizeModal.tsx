@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import Tooltip from './Tooltip';
+import { useOrganizePreview } from './useOrganizePreview';
 import type { CourseDetail, CourseOrganizeProposal } from '../types/coursefin';
 
 interface AIOrganizeModalProps {
@@ -32,49 +33,43 @@ export default function AIOrganizeModal({
   onClose,
   onApplied,
 }: AIOrganizeModalProps) {
-  const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [proposal, setProposal] = useState<CourseOrganizeProposal | null>(null);
+  const { loading, proposal, error, setError, generate, cancel } =
+    useOrganizePreview<CourseOrganizeProposal>();
 
   const [applyTitle, setApplyTitle] = useState(true);
   const [applyOverview, setApplyOverview] = useState(true);
   const [applyTags, setApplyTags] = useState(true);
   const [applyChapters, setApplyChapters] = useState(true);
 
-  const fetchProposal = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setProposal(null);
-    try {
-      const data = await api.aiOrganizeCourse(course.id);
-      setProposal(data);
-      setApplyTitle(true);
-      setApplyOverview(true);
-      setApplyTags(true);
-      setApplyChapters(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '生成 AI 整理建议失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [course.id]);
+  const fetchProposal = useCallback(() => {
+    setApplyTitle(true);
+    setApplyOverview(true);
+    setApplyTags(true);
+    setApplyChapters(true);
+    return generate((signal) => api.aiOrganizeCourse(course.id, signal));
+  }, [course.id, generate]);
 
   useEffect(() => {
     if (!isOpen) return;
     void fetchProposal();
-  }, [isOpen, fetchProposal]);
+    return cancel;
+  }, [isOpen, fetchProposal, cancel]);
+
+  const handleClose = useCallback(() => {
+    if (submitting) return;
+    cancel();
+    onClose();
+  }, [cancel, onClose, submitting]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        onClose();
-      }
+      if (e.key === 'Escape') handleClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, submitting, onClose]);
+  }, [isOpen, handleClose]);
 
   if (!isOpen) return null;
 
@@ -133,7 +128,7 @@ export default function AIOrganizeModal({
               type="button"
               aria-label="关闭"
               disabled={submitting}
-              onClick={onClose}
+              onClick={handleClose}
               className="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink-primary transition-colors disabled:opacity-50 cursor-pointer"
             >
               <X className="h-5 w-5" />
@@ -161,7 +156,7 @@ export default function AIOrganizeModal({
                     <Link
                       to="/settings"
                       className="underline font-semibold hover:opacity-80"
-                      onClick={onClose}
+                      onClick={handleClose}
                     >
                       系统设置
                     </Link>{' '}
@@ -356,7 +351,7 @@ export default function AIOrganizeModal({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               disabled={submitting}
               className="rounded-xl border border-default bg-card px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-subtle hover:text-ink-primary disabled:opacity-50 transition-colors cursor-pointer"
             >

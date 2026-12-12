@@ -268,6 +268,7 @@ describe('HomePage', () => {
     expect(await screen.findByText('继续学习')).toBeInTheDocument();
     expect(screen.getByText('第 1 节：并发原语')).toBeInTheDocument();
     expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /展开标签/ })).toBeNull();
 
     const resumeLink = screen.getByRole('link', { name: /第 1 节：并发原语/ });
     expect(resumeLink).toHaveAttribute('href', '/courses/course-go?lesson=lesson-1');
@@ -306,6 +307,57 @@ describe('HomePage', () => {
     await user.type(searchInput, 'Figma');
     expect(screen.getByText('Figma 设计系统全解')).toBeInTheDocument();
     expect(screen.queryByText('React 19 架构精讲')).not.toBeInTheDocument();
+  });
+
+  it('collapses long tag lists while keeping a selected tag accessible', async () => {
+    const tags = Array.from({ length: 9 }, (_, i) => ({
+      id: String(i), name: `专题${i + 1}`, course_count: 1,
+    }));
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/tags')) return jsonResponse({ tags });
+      return jsonResponse({ resume: [], courses: [], libraries: [] });
+    });
+    render(<MemoryRouter><HomePage /></MemoryRouter>);
+    const user = userEvent.setup();
+    const expand = await screen.findByRole('button', { name: /展开标签/ });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /^专题9/ })).toBeNull();
+    await user.click(expand);
+    await user.click(screen.getByRole('button', { name: /^专题9/ }));
+    await user.click(screen.getByRole('button', { name: /收起标签/ }));
+    expect(screen.queryByRole('button', { name: /^专题8/ })).toBeNull();
+    const selected = screen.getByRole('button', { name: /^专题9/ });
+    expect(selected).toHaveAttribute('aria-pressed', 'true');
+    await user.click(selected);
+    expect(screen.queryByRole('button', { name: /^专题9/ })).toBeNull();
+  });
+
+  it('dismisses individual courses from the list and the final spotlight only after success', async () => {
+    const resume = ['甲', '乙'].map((name, i) => ({
+      id: `l${i}`, course_id: `c${i}`, course_title: name, title: `课程${name}第一节`,
+      library_id: 'lib', duration_ms: 100000, position_ticks: 100000000,
+    }));
+    let rejectDismissal = true;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/home')) return jsonResponse({ resume, courses: [], libraries: [] });
+      if (init?.method === 'POST' && /^\/api\/v1\/courses\/c[01]\/dismiss-resume$/.test(url)) {
+        if (rejectDismissal) return jsonResponse({ error: '忽略失败' }, 500);
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ courses: [], libraries: [], tags: [] });
+    });
+    render(<MemoryRouter><ToastProvider><HomePage /></ToastProvider></MemoryRouter>);
+    const user = userEvent.setup();
+    const listButton = await screen.findByRole('button', { name: '忽略乙' });
+    await user.click(listButton);
+    expect(await screen.findByText(/忽略失败/)).toBeInTheDocument();
+    expect(listButton).toBeEnabled();
+    rejectDismissal = false;
+    await user.click(listButton);
+    expect(screen.queryByText('课程乙第一节')).toBeNull();
+    expect(screen.getByRole('link', { name: '继续播放' })).toHaveAttribute('href', '/courses/c0?lesson=l0');
+    await user.click(screen.getByRole('button', { name: '忽略甲' }));
+    expect(screen.queryByRole('heading', { name: '继续学习' })).toBeNull();
   });
 
   it('shows empty state guiding to storage import when no courses exist', async () => {

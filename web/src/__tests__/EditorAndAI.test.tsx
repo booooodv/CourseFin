@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import AIOrganizeModal from '../components/AIOrganizeModal';
@@ -177,6 +177,53 @@ describe('AIOrganizeModal', () => {
   afterEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+  });
+
+  it('aborts a pending preview on Escape and ignores its late result after reopening', async () => {
+    let finishOldRequest!: (response: Response) => void;
+    const oldRequest = new Promise<Response>((resolve) => { finishOldRequest = resolve; });
+    const newRequest = new Promise<Response>(() => {});
+    const proposalSignals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input !== '/api/v1/courses/course-1/ai/organize') return jsonResponse({}, 404);
+      proposalSignals.push(init?.signal);
+      return proposalSignals.length === 1 ? oldRequest : newRequest;
+    }));
+
+    const onClose = vi.fn();
+    const onApplied = vi.fn();
+    const modal = (isOpen: boolean) => (
+      <MemoryRouter>
+        <AIOrganizeModal
+          course={sampleCourse}
+          isOpen={isOpen}
+          onClose={onClose}
+          onApplied={onApplied}
+        />
+      </MemoryRouter>
+    );
+    const { rerender, unmount } = render(modal(true));
+    expect(screen.getByText(/正在分析课程目录/)).toBeInTheDocument();
+
+    await userEvent.setup().keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(proposalSignals[0]?.aborted).toBe(true);
+    rerender(modal(false));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    rerender(modal(true));
+    await act(async () => finishOldRequest(jsonResponse({
+      title: '过时的建议标题',
+      overview: '',
+      tags: [],
+      chapters: [],
+    })));
+    expect(proposalSignals[1]?.aborted).toBe(false);
+    expect(screen.getByText(/正在分析课程目录/)).toBeInTheDocument();
+    expect(screen.queryByText('过时的建议标题')).not.toBeInTheDocument();
+
+    unmount();
+    expect(proposalSignals[1]?.aborted).toBe(true);
   });
 
   it('AIOrganizeModal previews proposal and only calls apply endpoint with user-selected checkboxes on confirm', async () => {

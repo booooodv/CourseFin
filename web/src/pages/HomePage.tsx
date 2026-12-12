@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -38,6 +39,7 @@ import type {
 } from '../types/coursefin';
 
 const TICKS_PER_MS = 10000;
+const COLLAPSED_TAG_COUNT = 6;
 
 type SortOption = 'default' | 'updated' | 'progress' | 'title';
 
@@ -136,12 +138,14 @@ function CoursePoster({
 
 interface SpotlightHeroProps {
   items: LessonWithContext[];
-  activeIdx: number;
-  onSelectIdx: (updater: number | ((prev: number) => number)) => void;
+  onDismiss: (courseId: string) => void;
 }
 
-function SpotlightHero({ items, activeIdx, onSelectIdx }: SpotlightHeroProps): JSX.Element | null {
-  const safeIdx = items.length > 0 ? Math.min(activeIdx, items.length - 1) : 0;
+function SpotlightHero({ items, onDismiss }: SpotlightHeroProps): JSX.Element | null {
+  const { toast } = useToast();
+  const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
+  const [dismissing, setDismissing] = useState<string | null>(null);
+  const safeIdx = Math.max(0, items.findIndex((item) => item.course_id === activeCourseId));
   const focused = items[safeIdx];
   const quickRowRefs = useRef<Array<HTMLDivElement | null>>([]);
   const shouldScrollActiveRowRef = useRef(false);
@@ -160,6 +164,41 @@ function SpotlightHero({ items, activeIdx, onSelectIdx }: SpotlightHeroProps): J
   const focusHref = `/courses/${focused.course_id}?lesson=${focused.id}`;
   const durationText = formatDuration(focused.duration_ms);
   const hasQuickSwitch = items.length > 1;
+
+  async function dismiss(courseId: string) {
+    if (dismissing) return;
+    setDismissing(courseId);
+    try {
+      await api.dismissHomeResume(courseId);
+      onDismiss(courseId);
+      toast.success('已从继续学习中隐藏，再次观看后会重新显示');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '忽略课程失败');
+    } finally {
+      setDismissing(null);
+    }
+  }
+
+  function dismissButton(item: LessonWithContext) {
+    return (
+      <Tooltip content="从继续学习中隐藏，保留观看进度">
+        <button
+          type="button"
+          aria-label={`忽略${item.course_title}`}
+          disabled={dismissing !== null}
+          onClick={() => void dismiss(item.course_id)}
+          className="inline-flex shrink-0 items-center justify-center gap-1 rounded-full p-1.5 text-xs font-medium text-ink-muted hover:bg-muted hover:text-ink-primary disabled:opacity-50 cursor-pointer"
+        >
+          {dismissing === item.course_id ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <X className="h-4 w-4" />
+          )}
+          {!hasQuickSwitch && <span>忽略</span>}
+        </button>
+      </Tooltip>
+    );
+  }
 
   const posterLink = (
     <Link
@@ -241,6 +280,7 @@ function SpotlightHero({ items, activeIdx, onSelectIdx }: SpotlightHeroProps): J
           <Play className="h-4 w-4 fill-current" />
           <span>继续播放</span>
         </Link>
+        {!hasQuickSwitch && dismissButton(focused)}
       </div>
     </div>
   );
@@ -256,7 +296,7 @@ function SpotlightHero({ items, activeIdx, onSelectIdx }: SpotlightHeroProps): J
             继续学习
           </h2>
           <span className="rounded-full bg-subtle px-2.5 py-0.5 text-xs font-semibold text-ink-muted tabular-nums">
-            {items.length} 节进行中
+            {items.length} 门课程进行中
           </span>
         </div>
       </div>
@@ -291,7 +331,7 @@ function SpotlightHero({ items, activeIdx, onSelectIdx }: SpotlightHeroProps): J
                       aria-label="上一个进行中课时"
                       onClick={() => {
                         shouldScrollActiveRowRef.current = true;
-                        onSelectIdx((i) => (i - 1 + items.length) % items.length);
+                        setActiveCourseId(items[(safeIdx - 1 + items.length) % items.length].course_id);
                       }}
                       className="flex h-7 w-7 items-center justify-center rounded-full border border-subtle bg-subtle text-ink-secondary hover:bg-muted hover:text-ink-primary transition-colors cursor-pointer"
                     >
@@ -304,7 +344,7 @@ function SpotlightHero({ items, activeIdx, onSelectIdx }: SpotlightHeroProps): J
                       aria-label="下一个进行中课时"
                       onClick={() => {
                         shouldScrollActiveRowRef.current = true;
-                        onSelectIdx((i) => (i + 1) % items.length);
+                        setActiveCourseId(items[(safeIdx + 1) % items.length].course_id);
                       }}
                       className="flex h-7 w-7 items-center justify-center rounded-full border border-subtle bg-subtle text-ink-secondary hover:bg-muted hover:text-ink-primary transition-colors cursor-pointer"
                     >
@@ -340,7 +380,7 @@ function SpotlightHero({ items, activeIdx, onSelectIdx }: SpotlightHeroProps): J
                       <button
                         type="button"
                         aria-current={isSelected ? 'true' : undefined}
-                        onClick={() => onSelectIdx(idx)}
+                        onClick={() => setActiveCourseId(item.course_id)}
                         className="flex-1 min-w-0 pl-3.5 py-2.5 text-left cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -369,6 +409,7 @@ function SpotlightHero({ items, activeIdx, onSelectIdx }: SpotlightHeroProps): J
                           <Play className="h-3 w-3 fill-current ml-0.5" />
                         </Link>
                       </Tooltip>
+                      {dismissButton(item)}
                     </div>
                   );
                 })}
@@ -511,7 +552,7 @@ export default function HomePage(): JSX.Element {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('default');
-  const [activeResumeIdx, setActiveResumeIdx] = useState(0);
+  const [tagsExpanded, setTagsExpanded] = useState(false);
 
   // Standalone create library inline form state
   const [showCreateLib, setShowCreateLib] = useState(false);
@@ -731,8 +772,8 @@ export default function HomePage(): JSX.Element {
   }, [resumeLessons, activeLibraryId]);
 
   useEffect(() => {
-    setActiveResumeIdx(0);
-  }, [activeLibraryId, scopedResume.length]);
+    setTagsExpanded(false);
+  }, [activeLibraryId]);
 
   const scopedTags = useMemo<Tag[]>(() => {
     if (activeLibraryId === 'all') {
@@ -750,6 +791,14 @@ export default function HomePage(): JSX.Element {
       .map(([name, course_count]) => ({ id: name, name, course_count }))
       .sort((a, b) => b.course_count - a.course_count || a.name.localeCompare(b.name, 'zh-CN'));
   }, [activeLibraryId, scopedCourses, tags]);
+
+  const visibleTags = useMemo(() => {
+    if (tagsExpanded || scopedTags.length <= COLLAPSED_TAG_COUNT) return scopedTags;
+    const visible = scopedTags.slice(0, COLLAPSED_TAG_COUNT);
+    const selected = scopedTags.find((tag) => tag.name === selectedTag);
+    if (selected && !visible.includes(selected)) visible[visible.length - 1] = selected;
+    return visible;
+  }, [tagsExpanded, scopedTags, selectedTag]);
 
   useEffect(() => {
     if (selectedTag && !scopedTags.some((t) => t.name === selectedTag)) {
@@ -1295,9 +1344,14 @@ export default function HomePage(): JSX.Element {
 
       {/* Citonema Spotlight Continue Watching Hero */}
       <SpotlightHero
+        key={activeLibraryId}
         items={scopedResume}
-        activeIdx={activeResumeIdx}
-        onSelectIdx={setActiveResumeIdx}
+        onDismiss={(courseId) => {
+          setHome((prev) => prev && {
+            ...prev,
+            resume: prev.resume.filter((item) => item.course_id !== courseId),
+          });
+        }}
       />
 
       {/* Batch Cover Generation Compact Status Banner */}
@@ -1372,6 +1426,7 @@ export default function HomePage(): JSX.Element {
 
                   <button
                     type="button"
+                    aria-pressed={selectedTag === null}
                     onClick={() => setSelectedTag(null)}
                     className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
                       selectedTag === null
@@ -1382,7 +1437,7 @@ export default function HomePage(): JSX.Element {
                     所有标签
                   </button>
 
-                  {scopedTags.map((tag) => {
+                  {visibleTags.map((tag) => {
                     const active = selectedTag === tag.name;
                     return (
                       <Tooltip
@@ -1395,6 +1450,7 @@ export default function HomePage(): JSX.Element {
                       >
                         <button
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setSelectedTag(active ? null : tag.name)}
                           className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer ${
                             active
@@ -1408,6 +1464,17 @@ export default function HomePage(): JSX.Element {
                       </Tooltip>
                     );
                   })}
+                  {scopedTags.length > COLLAPSED_TAG_COUNT && (
+                    <button
+                      type="button"
+                      aria-expanded={tagsExpanded}
+                      onClick={() => setTagsExpanded((expanded) => !expanded)}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-accent-ink hover:bg-accent-soft transition-colors cursor-pointer"
+                    >
+                      {tagsExpanded ? '收起标签' : `展开标签（+${scopedTags.length - visibleTags.length}）`}
+                      <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${tagsExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+                  )}
                 </>
               ) : (
                 <span className="text-sm font-semibold text-ink-secondary">全部课程目录</span>

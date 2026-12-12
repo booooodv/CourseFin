@@ -267,6 +267,11 @@ export const api = {
   getHome(): Promise<HomeResponse> {
     return request<HomeResponse>('/api/v1/home');
   },
+  dismissHomeResume(courseId: string): Promise<void> {
+    return request<void>(`/api/v1/courses/${encodeURIComponent(courseId)}/dismiss-resume`, {
+      method: 'POST',
+    });
+  },
   listLibraries(): Promise<{ libraries: Library[] }> {
     return request<{ libraries: Library[] }>('/api/v1/libraries');
   },
@@ -558,9 +563,10 @@ export const api = {
       body: JSON.stringify({ source_id: sourceId, dir_rel_path: dirRelPath }),
     });
   },
-  aiOrganizeImport(input: ImportAIOrganizeInput): Promise<ImportOrganizeProposal> {
+  aiOrganizeImport(input: ImportAIOrganizeInput, signal?: AbortSignal): Promise<ImportOrganizeProposal> {
     return request<ImportOrganizeProposal>('/api/v1/import/ai/organize', {
       method: 'POST',
+      signal,
       body: JSON.stringify(input),
     });
   },
@@ -654,9 +660,10 @@ export const api = {
       method: 'POST',
     });
   },
-  aiOrganizeCourse(courseId: string): Promise<CourseOrganizeProposal> {
+  aiOrganizeCourse(courseId: string, signal?: AbortSignal): Promise<CourseOrganizeProposal> {
     return request<CourseOrganizeProposal>(`/api/v1/courses/${encodeURIComponent(courseId)}/ai/organize`, {
       method: 'POST',
+      signal,
     });
   },
   aiApplyCourse(courseId: string, input: ApplyAIProposalInput): Promise<CourseDetail> {

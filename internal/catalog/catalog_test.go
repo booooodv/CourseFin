@@ -1351,3 +1351,41 @@ func TestPurgeAndDeleteUnassignedMissingMediaFiles(t *testing.T) {
 		t.Fatalf("Purge(unknown source) = %v, want ErrNotFound", err)
 	}
 }
+
+func TestHomeResumeLimitsCoursesAfterPickingLatestLesson(t *testing.T) {
+	ctx := context.Background()
+	svc, conn, _ := setupTestCatalog(t)
+	src, err := svc.CreateSource(ctx, "Disk", "local", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"a/01.mp4", "a/02.mp4", "b/01.mp4"} {
+		seedMediaFile(t, conn, src.ID, path, 100000)
+	}
+	importCourse := func(dir string) *catalog.CourseDetail {
+		t.Helper()
+		course, err := svc.CommitDirectoryImport(ctx, catalog.CommitImportInput{SourceID: src.ID, DirRelPath: dir, Title: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return course
+	}
+	a, b := importCourse("a"), importCourse("b")
+	first, second := a.Chapters[0].Lessons[0], a.Chapters[0].Lessons[1]
+	// RFC3339Nano omits trailing zeroes. A shorter timestamp can sort after a later one.
+	for lessonID, playedAt := range map[string]string{
+		b.Chapters[0].Lessons[0].ID: "2026-12-01T10:00:00Z",
+		second.ID:                   "2026-12-01T10:00:00.1Z",
+		first.ID:                    "2026-12-01T10:00:00.15Z",
+	} {
+		if _, err := conn.Exec(`
+			INSERT INTO playback_progress (lesson_id, position_ticks, last_played_at, updated_at)
+			VALUES (?, 100000000, ?, ?)`, lessonID, playedAt, playedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := svc.GetHomeResumeLessons(ctx, 2)
+	if err != nil || len(items) != 2 || items[0].ID != first.ID || items[1].CourseID != b.ID {
+		t.Fatalf("expected one lesson each for A and B, most recent first: %+v, %v", items, err)
+	}
+}

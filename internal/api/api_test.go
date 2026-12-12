@@ -381,6 +381,40 @@ func TestAPISetupLoginAndCourseLifecycle(t *testing.T) {
 		t.Fatalf("unexpected home libraries/courses: %+v", homeRes)
 	}
 
+	// Continuing another lesson moves the course to that lesson, even at a lower position.
+	ctx := context.Background()
+	if _, err := env.catSvc.ReportProgress(ctx, l2.ID, 100000000); err != nil {
+		t.Fatal(err)
+	}
+	checkResume := func(wantID string) {
+		t.Helper()
+		resp, raw := env.doJSON(t, http.MethodGet, "/api/v1/home", nil, token)
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &homeRes) != nil {
+			t.Fatalf("GET /home = %d: %s", resp.StatusCode, raw)
+		}
+		if wantID == "" && len(homeRes.Resume) == 0 {
+			return
+		}
+		if len(homeRes.Resume) != 1 || homeRes.Resume[0].ID != wantID {
+			t.Fatalf("want only %q in home resume, got %+v", wantID, homeRes.Resume)
+		}
+	}
+	checkResume(l2.ID)
+	resp, raw = env.doJSON(t, http.MethodPost, "/api/v1/courses/"+course.ID+"/dismiss-resume", nil, token)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("dismiss resume = %d: %s", resp.StatusCode, raw)
+	}
+	checkResume("")
+	// Dismissal must not clear progress or change the Jellyfin resume feed.
+	progress, err := env.catSvc.GetResumeLessons(ctx, 10)
+	if err != nil || len(progress) != 2 || progress[0].PositionTicks != 100000000 || progress[1].PositionTicks != 300000000 {
+		t.Fatalf("unexpected progress after dismissal: %+v, %v", progress, err)
+	}
+	if _, err := env.catSvc.ReportProgress(ctx, l1.ID, 310000000); err != nil {
+		t.Fatal(err)
+	}
+	checkResume(l1.ID)
+
 	// 10. Logout invalidates token
 	resp, _ = env.doJSON(t, http.MethodPost, "/api/v1/auth/logout", nil, token)
 	if resp.StatusCode != http.StatusOK {

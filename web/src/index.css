@@ -207,3 +207,101 @@
 .art-video-player .art-control-selector[class*='hint--']::after {
   display: none !important;
 }
+
+.coursefin-player .art-video-player {
+  container-type: inline-size;
+}
+
+.coursefin-player .art-control-coursefin-playback-rate select {
+  align-self: stretch;
+  padding-inline: 4px;
+  background-color: transparent;
+  color: inherit;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.coursefin-player .art-bottom:has(.art-control-coursefin-playback-rate select:focus-visible) {
+  opacity: 1;
+}
+
+.coursefin-player .art-bottom:has(.art-control-coursefin-playback-rate select:focus-visible)
+  :is(.art-controls, .art-progress) {
+  transform: translateY(0);
+}
+
+.coursefin-player .art-control-coursefin-subtitle .art-selector-value {
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (width < 700px) {
+  .coursefin-player .art-bottom {
+    --art-padding: 4px;
+    --art-control-icon-size: 28px;
+    --art-selector-max-height: min(180px, 30cqi);
+  }
+
+  .coursefin-player .art-video-player .art-controls .art-control {
+    min-width: 30px;
+    font-size: 12px;
+  }
+
+  .coursefin-player .art-video-player .art-controls .art-control-time {
+    max-width: 25cqi;
+    padding-inline: 3px !important;
+    line-height: 1.1;
+    text-align: center;
+    white-space: normal;
+  }
+
+  .coursefin-player .art-control-coursefin-subtitle .art-selector-value {
+    max-width: 44px;
+  }
+
+  .coursefin-player .art-control-coursefin-subtitle .art-selector-list {
+    max-width: min(15rem, 50cqi);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+@container (width < 435px) {
+  .coursefin-player .art-video-player .art-controls .art-control-screenshot {
+    display: none;
+  }
+}
+
+@container (width < 390px) {
+  .coursefin-player .art-bottom {
+    --art-control-icon-size: 24px;
+  }
+
+  .coursefin-player .art-video-player .art-controls .art-control {
+    min-width: 26px;
+  }
+
+  .coursefin-player .art-video-player .art-controls .art-control-fullscreenWeb {
+    display: none;
+  }
+}
+
+@container (width < 330px) {
+  .coursefin-player .art-video-player .art-controls .art-control {
+    min-width: 24px;
+  }
+
+  .coursefin-player .art-video-player .art-controls .art-control-time {
+    width: 54px;
+    font-size: 11px;
+  }
+
+  .coursefin-player .art-control-coursefin-playback-rate select {
+    padding-inline: 0;
+  }
+
+  .coursefin-player .art-control-coursefin-subtitle .art-selector-value {
+    max-width: 32px;
+  }
+}

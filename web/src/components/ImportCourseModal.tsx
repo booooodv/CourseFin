@@ -18,6 +18,7 @@ import {
 import { api } from '../api/client';
 import { useToast } from './Toast';
 import Tooltip from './Tooltip';
+import { useOrganizePreview } from './useOrganizePreview';
 import type {
   CommitImportChapter,
   CourseDetail,
@@ -93,9 +94,13 @@ export default function ImportCourseModal({
 
   // AI organize overlay state
   const [aiModalOpen, setAiModalOpen] = useState(false);
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiProposal, setAiProposal] = useState<ImportOrganizeProposal | null>(null);
+  const {
+    loading: aiLoading,
+    error: aiError,
+    proposal: aiProposal,
+    generate: generatePreview,
+    cancel: cancelPreview,
+  } = useOrganizePreview<ImportOrganizeProposal>();
   const [applyTitle, setApplyTitle] = useState(true);
   const [applyOverview, setApplyOverview] = useState(true);
   const [applyTags, setApplyTags] = useState(true);
@@ -125,13 +130,22 @@ export default function ImportCourseModal({
     }
   }, [libraries, libraryId]);
 
+  const closeAIModal = useCallback(() => {
+    cancelPreview();
+    setAiModalOpen(false);
+  }, [cancelPreview]);
+
+  const handleClose = useCallback(() => {
+    if (submitting) return;
+    closeAIModal();
+    onClose();
+  }, [closeAIModal, onClose, submitting]);
+
   const loadPreview = useCallback(async () => {
     setLoading(true);
     setError(null);
     setPreview(null);
-    setAiModalOpen(false);
-    setAiProposal(null);
-    setAiError(null);
+    closeAIModal();
     setAiApplied(false);
     try {
       const data = await api.previewImport(sourceId, dirRelPath);
@@ -150,57 +164,49 @@ export default function ImportCourseModal({
     } finally {
       setLoading(false);
     }
-  }, [sourceId, dirRelPath]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sourceId, dirRelPath, closeAIModal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!isOpen) return;
     void loadPreview();
-  }, [isOpen, loadPreview]);
+    return cancelPreview;
+  }, [isOpen, loadPreview, cancelPreview]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (aiModalOpen) {
-        if (!aiLoading) {
-          setAiModalOpen(false);
-        }
+        closeAIModal();
         return;
       }
-      if (!submitting) {
-        onClose();
-      }
+      handleClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, aiModalOpen, aiLoading, submitting, onClose]);
+  }, [isOpen, aiModalOpen, closeAIModal, handleClose]);
 
   if (!isOpen) return null;
 
-  async function runAIOrganize() {
+  function runAIOrganize() {
     if (!preview || totalLessons === 0) return;
     setAiModalOpen(true);
-    setAiLoading(true);
-    setAiError(null);
-    setAiProposal(null);
-    try {
-      const proposal = await api.aiOrganizeImport({
-        source_id: preview.source_id,
-        dir_rel_path: preview.dir_rel_path,
-        title: title.trim() || preview.course_title,
-        overview: overview.trim(),
-        chapters,
-      });
-      setAiProposal(proposal);
-      setApplyTitle(true);
-      setApplyOverview(true);
-      setApplyTags(true);
-      setApplyChapters(true);
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : '生成 AI 整理建议失败');
-    } finally {
-      setAiLoading(false);
-    }
+    setApplyTitle(true);
+    setApplyOverview(true);
+    setApplyTags(true);
+    setApplyChapters(true);
+    return generatePreview((signal) =>
+      api.aiOrganizeImport(
+        {
+          source_id: preview.source_id,
+          dir_rel_path: preview.dir_rel_path,
+          title: title.trim() || preview.course_title,
+          overview: overview.trim(),
+          chapters,
+        },
+        signal,
+      ),
+    );
   }
 
   function handleApplyAIProposal() {
@@ -226,7 +232,7 @@ export default function ImportCourseModal({
       );
     }
     setAiApplied(true);
-    setAiModalOpen(false);
+    closeAIModal();
     toast.success('已将 AI 建议填入导入表单，可继续微调后确认导入');
   }
 
@@ -397,7 +403,7 @@ export default function ImportCourseModal({
                 type="button"
                 aria-label="关闭"
                 disabled={submitting}
-                onClick={onClose}
+                onClick={handleClose}
                 className="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink-primary transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <X className="h-5 w-5" />
@@ -660,7 +666,7 @@ export default function ImportCourseModal({
         <div className="flex items-center justify-end gap-2.5 border-t border-subtle bg-subtle/40 px-6 py-4">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={submitting}
             className="rounded-xl border border-default bg-card px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-subtle hover:text-ink-primary disabled:opacity-50 transition-colors cursor-pointer"
           >
@@ -710,9 +716,8 @@ export default function ImportCourseModal({
               <button
                 type="button"
                 aria-label="关闭 AI 整理预览"
-                disabled={aiLoading}
-                onClick={() => setAiModalOpen(false)}
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink-primary transition-colors disabled:opacity-50 cursor-pointer"
+                onClick={closeAIModal}
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink-primary transition-colors cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -737,10 +742,7 @@ export default function ImportCourseModal({
                         <Link
                           to="/settings"
                           className="underline font-semibold hover:opacity-80"
-                          onClick={() => {
-                            setAiModalOpen(false);
-                            onClose();
-                          }}
+                          onClick={handleClose}
                         >
                           系统设置
                         </Link>{' '}
@@ -923,9 +925,8 @@ export default function ImportCourseModal({
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setAiModalOpen(false)}
-                  disabled={aiLoading}
-                  className="rounded-xl border border-default bg-card px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-subtle hover:text-ink-primary disabled:opacity-50 transition-colors cursor-pointer"
+                  onClick={closeAIModal}
+                  className="rounded-xl border border-default bg-card px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-subtle hover:text-ink-primary transition-colors cursor-pointer"
                 >
                   取消
                 </button>

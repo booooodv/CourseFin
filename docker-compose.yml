@@ -4,8 +4,8 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        VERSION: "1.9.0"
-    image: coursefin:1.9.0
+        VERSION: "1.9.1"
+    image: coursefin:1.9.1
     container_name: coursefin
     restart: unless-stopped
     ports:
